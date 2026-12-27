@@ -16,7 +16,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("receipt_items", sa.Column("category_source", sa.String(length=16), nullable=True))
+    op.add_column(
+        "receipt_items",
+        sa.Column("category_source", sa.String(length=16), nullable=True),
+    )
     op.create_check_constraint(
         "ck_receipt_item_category_source",
         "receipt_items",
@@ -26,9 +29,19 @@ def upgrade() -> None:
         "receipt_item_category_rules",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         sa.Column("name_key", sa.String(length=240), nullable=False),
-        sa.Column("merchant_key", sa.String(length=160), nullable=False, server_default=sa.text("''")),
+        sa.Column(
+            "merchant_key",
+            sa.String(length=160),
+            nullable=False,
+            server_default=sa.text("''"),
+        ),
         sa.Column("category_id", postgresql.UUID(as_uuid=True), nullable=False),
-        sa.Column("confirmation_count", sa.SmallInteger(), nullable=False, server_default=sa.text("1")),
+        sa.Column(
+            "confirmation_count",
+            sa.SmallInteger(),
+            nullable=False,
+            server_default=sa.text("1"),
+        ),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["category_id"], ["categories.id"], ondelete="RESTRICT"),
