@@ -845,3 +845,142 @@ def test_monthly_budget_rejects_partial_calendar_month() -> None:
         },
     )
     assert response.status_code == 422
+
+
+
+def test_analytics_aggregates_income_expenses_and_historical_currency_conversion() -> None:
+    now = datetime.now(timezone.utc)
+    local_date = now.astimezone(ZoneInfo("Europe/Minsk")).date()
+    from_date = date(local_date.year, 1, 1)
+    account_byn = create_account("Аналитика BYN")
+    account_eur = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "Аналитика EUR",
+            "account_type": "bank",
+            "currency_code": "EUR",
+            "opening_balance_minor": 50_000,
+            "opening_date": local_date.isoformat(),
+        },
+    )
+    with TestingSessionLocal() as db:
+        db.add(Currency(code="CAD", name="Канадский доллар", symbol_key="cad", minor_units=2))
+        food_id = uuid4()
+        salary_id = uuid4()
+        db.add_all(
+            [
+                Category(id=food_id, name="Продукты", category_type="expense"),
+                Category(id=salary_id, name="Зарплата", category_type="income"),
+                ExchangeRate(
+                    base_currency="EUR",
+                    quote_currency="BYN",
+                    rate=Decimal("3.500000000000"),
+                    rate_date=datetime.combine(local_date, time.min, tzinfo=timezone.utc),
+                    source="NBRB",
+                    is_manual_override=False,
+                ),
+            ]
+        )
+        db.commit()
+
+    operations = [
+        {
+            "transaction_type": "income",
+            "account_id": account_byn,
+            "amount_minor": 20_000,
+            "currency_code": "BYN",
+            "category_id": str(salary_id),
+            "description": "Зарплата",
+            "key": "analytics-income-00000001",
+        },
+        {
+            "transaction_type": "expense",
+            "account_id": account_byn,
+            "amount_minor": 5_000,
+            "currency_code": "BYN",
+            "category_id": str(food_id),
+            "description": "Покупки BYN",
+            "key": "analytics-expense-byn-0001",
+        },
+        {
+            "transaction_type": "expense",
+            "account_id": account_eur.json()["id"],
+            "amount_minor": 10_000,
+            "currency_code": "EUR",
+            "category_id": str(food_id),
+            "description": "Покупки EUR",
+            "key": "analytics-expense-eur-0001",
+        },
+    ]
+    for item in operations:
+        payload = {
+            key: value
+            for key, value in item.items()
+            if key not in {"key"}
+        }
+        payload.update(
+            {
+                "occurred_at": now.isoformat(),
+                "local_date": local_date.isoformat(),
+                "time_zone": "Europe/Minsk",
+            }
+        )
+        response = client.post(
+            "/api/v1/transactions",
+            headers={"Idempotency-Key": item["key"]},
+            json=payload,
+        )
+        assert response.status_code == 201
+
+    response = client.get(
+        "/api/v1/analytics",
+        params={"from": from_date.isoformat(), "to": local_date.isoformat(), "currency_code": "BYN"},
+    )
+    assert response.status_code == 200
+    analytics = response.json()
+    assert analytics["income_minor"] == 20_000
+    assert analytics["expense_minor"] == 40_000
+    assert analytics["net_minor"] == -20_000
+    assert analytics["savings_rate_percent"] == "-100.00"
+    assert analytics["unconverted_allocations"] == 0
+    assert analytics["is_complete"] is True
+    assert analytics["monthly"][-1]["period"] == local_date.strftime("%Y-%m")
+    assert analytics["expense_categories"][0]["category_name"] == "Продукты"
+    assert analytics["expense_categories"][0]["amount_minor"] == 40_000
+    assert analytics["income_categories"][0]["amount_minor"] == 20_000
+
+    with TestingSessionLocal() as db:
+        db.add(Account(
+            name="CAD без курса",
+            account_type="bank",
+            currency_code="CAD",
+            opening_balance_minor=10_000,
+            opening_date=local_date,
+        ))
+        db.commit()
+        cad_account = db.query(Account).filter_by(name="CAD без курса").one()
+
+    cad_expense = client.post(
+        "/api/v1/transactions",
+        headers={"Idempotency-Key": "analytics-expense-cad-0001"},
+        json={
+            "transaction_type": "expense",
+            "account_id": str(cad_account.id),
+            "amount_minor": 2_000,
+            "currency_code": "CAD",
+            "category_id": str(food_id),
+            "occurred_at": now.isoformat(),
+            "local_date": local_date.isoformat(),
+            "time_zone": "Europe/Minsk",
+            "description": "Покупки CAD",
+        },
+    )
+    assert cad_expense.status_code == 201
+
+    incomplete = client.get(
+        "/api/v1/analytics",
+        params={"from": from_date.isoformat(), "to": local_date.isoformat(), "currency_code": "BYN"},
+    ).json()
+    assert incomplete["unconverted_allocations"] == 1
+    assert incomplete["is_complete"] is False
+    assert incomplete["expense_minor"] == 40_000
