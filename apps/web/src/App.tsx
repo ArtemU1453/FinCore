@@ -308,7 +308,7 @@ export default function App() {
     event.preventDefault();
     void runAction(async () => {
       const normalizedRate = rateValue.trim().replace(",", ".");
-      if (!/^\\d+(?:\\.\\d{1,12})?$/.test(normalizedRate) || /^0(?:\\.0+)?$/.test(normalizedRate)) {
+      if (!/^\d+(?:\.\d{1,12})?$/.test(normalizedRate) || /^0(?:\.0+)?$/.test(normalizedRate)) {
         throw new Error("Введите положительный курс, например 3,750000.");
       }
       if (!rateDate) throw new Error("Укажите дату действия курса.");
