@@ -92,6 +92,7 @@ Vite проксирует запросы `/api` на локальный FastAPI.
 
 - [Техническая спецификация](docs/TECHNICAL_SPEC.md)
 - [API v1](docs/API_V1.md)
+- [Резервное копирование и восстановление](docs/BACKUP_RESTORE.md)
 - [План реализации](docs/IMPLEMENTATION_PLAN.md)
 
 ## Принцип разработки
