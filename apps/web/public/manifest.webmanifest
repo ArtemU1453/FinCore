@@ -7,8 +7,8 @@
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#f3f5f1",
-  "theme_color": "#f3f5f1",
+  "background_color": "#090d0b",
+  "theme_color": "#090d0b",
   "icons": [
     {
       "src": "/fincore-icon.svg",
