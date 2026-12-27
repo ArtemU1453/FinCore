@@ -609,6 +609,7 @@ def _budget_report(db: Session, budget: Budget) -> dict[str, object]:
     )
     return {
         "id": budget.id,
+        "version": budget.version,
         "name": budget.name,
         "period_type": budget.period_type,
         "start_date": budget.start_date,
@@ -701,10 +702,24 @@ def get_budget(budget_id: UUID, db: Session = Depends(get_db)) -> dict[str, obje
 
 
 @router.delete("/budgets/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
-def archive_budget(budget_id: UUID, db: Session = Depends(get_db)) -> Response:
-    budget = db.get(Budget, budget_id)
+def archive_budget(
+    budget_id: UUID,
+    expected_version: int = Header(alias="If-Match", ge=1),
+    db: Session = Depends(get_db),
+) -> Response:
+    budget = db.scalar(select(Budget).where(Budget.id == budget_id).with_for_update())
     if budget is None:
         raise HTTPException(status_code=404, detail="Бюджет не найден.")
+    if budget.version != expected_version:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Бюджет изменён на другом устройстве (текущая версия {budget.version}, "
+                f"ваша версия {expected_version}). Обновите список и повторите действие."
+            ),
+        )
+    if not budget.is_active:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     budget.is_active = False
     budget.version += 1
     db.commit()
