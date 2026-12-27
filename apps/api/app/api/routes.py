@@ -134,7 +134,10 @@ def pull_sync_changes(
 ) -> dict[str, object]:
     client = db.get(SyncClient, device_id)
     if client is None:
-        raise HTTPException(status_code=404, detail="Устройство не зарегистрировано для синхронизации.")
+        raise HTTPException(
+            status_code=404,
+            detail="Устройство не зарегистрировано для синхронизации.",
+        )
     now = datetime.now(timezone.utc)
     client.last_seen_at = now
     rows = db.scalars(
@@ -178,9 +181,15 @@ def acknowledge_sync_cursor(
         raise HTTPException(status_code=404, detail="Устройство не зарегистрировано для синхронизации.")
     server_cursor = int(db.scalar(select(func.coalesce(func.max(SyncChange.cursor), 0))) or 0)
     if payload.cursor > server_cursor:
-        raise HTTPException(status_code=409, detail="Курсор синхронизации находится впереди сервера.")
+        raise HTTPException(
+            status_code=409,
+            detail="Курсор синхронизации находится впереди сервера.",
+        )
     if payload.cursor < client.last_cursor:
-        raise HTTPException(status_code=409, detail="Нельзя уменьшить подтверждённый курсор синхронизации.")
+        raise HTTPException(
+            status_code=409,
+            detail="Нельзя уменьшить подтверждённый курсор синхронизации.",
+        )
     client.last_cursor = payload.cursor
     client.last_seen_at = datetime.now(timezone.utc)
     db.commit()
