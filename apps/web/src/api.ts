@@ -360,7 +360,7 @@ export const api = {
   confirmReceipt: (receiptId: string, accountId: string) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/confirm`, {
       method: "POST",
-      body: JSON.stringify({ account_id: accountId }),
+      body: JSON.stringify({ account_id: accountId, reviewed: true }),
     }),
   rejectReceipt: (receiptId: string) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/reject`, {
