@@ -109,7 +109,8 @@ export default function App() {
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);\n  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [showBudgetForm, setShowBudgetForm] = useState(false);
@@ -153,7 +154,8 @@ export default function App() {
   const [description, setDescription] = useState("");
 
   const [showCategoryForm, setShowCategoryForm] = useState(false);
-  const [categoryName, setCategoryName] = useState("");\n  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");
+  const [categoryName, setCategoryName] = useState("");
+  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");
 
   const passkeySupported = useMemo(() => supportsPasskeys(), []);
 
@@ -697,6 +699,7 @@ export default function App() {
         <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
+        <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
 
       {error && <div className="inline-error" role="alert">{error}</div>}
