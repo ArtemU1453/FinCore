@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-: "\${PGHOST:?PGHOST is required}"
-: "\${PGDATABASE:?PGDATABASE is required}"
-: "\${PGUSER:?PGUSER is required}"
-: "\${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT to an age public recipient}"
+: "${PGHOST:?PGHOST is required}"
+: "${PGDATABASE:?PGDATABASE is required}"
+: "${PGUSER:?PGUSER is required}"
+: "${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT to an age public recipient}"
 
-BACKUP_DIR="\${BACKUP_DIR:-/backups}"
-BACKUP_RETENTION_DAYS="\${BACKUP_RETENTION_DAYS:-30}"
-FINCORE_STORAGE_BACKEND="\${FINCORE_STORAGE_BACKEND:-local}"
+BACKUP_DIR="${BACKUP_DIR:-/backups}"
+BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
+FINCORE_STORAGE_BACKEND="${FINCORE_STORAGE_BACKEND:-local}"
 
 if ! [[ "$BACKUP_RETENTION_DAYS" =~ ^[0-9]+$ ]] || (( BACKUP_RETENTION_DAYS < 1 )); then
   echo "BACKUP_RETENTION_DAYS must be a positive integer." >&2
@@ -36,23 +36,23 @@ temporary_files_dir=""
 files_backup_file="$BACKUP_DIR/fincore-$timestamp.files.tar.gz.age"
 
 if [[ "$FINCORE_STORAGE_BACKEND" == "local" ]]; then
-  : "\${ATTACHMENTS_DIR:?Set ATTACHMENTS_DIR for local receipt storage}"
+  : "${ATTACHMENTS_DIR:?Set ATTACHMENTS_DIR for local receipt storage}"
   if [[ ! -d "$ATTACHMENTS_DIR" ]]; then
     echo "ATTACHMENTS_DIR does not exist: $ATTACHMENTS_DIR" >&2
     exit 2
   fi
-elif [[ -z "\${FINCORE_S3_BUCKET:-}" ]]; then
+elif [[ -z "${FINCORE_S3_BUCKET:-}" ]]; then
   echo "FINCORE_S3_BUCKET is required when FINCORE_STORAGE_BACKEND=s3." >&2
   exit 2
 fi
 
-if [[ "$FINCORE_STORAGE_BACKEND" == "s3" || -n "\${ATTACHMENTS_DIR:-}" ]]; then
+if [[ "$FINCORE_STORAGE_BACKEND" == "s3" || -n "${ATTACHMENTS_DIR:-}" ]]; then
   temporary_files_file="$(mktemp "$BACKUP_DIR/.fincore-$timestamp.files.XXXXXX")"
   temporary_files_dir="$(mktemp -d "$BACKUP_DIR/.fincore-$timestamp.attachments.XXXXXX")"
 fi
 
 cleanup() {
-  rm -f "$temporary_file" "\${temporary_files_file:-}"
+  rm -f "$temporary_file" "${temporary_files_file:-}"
   if [[ -n "$temporary_files_dir" ]]; then
     rm -rf "$temporary_files_dir"
   fi
@@ -82,7 +82,7 @@ if [[ -n "$temporary_files_file" ]]; then
 fi
 
 while IFS= read -r expired; do
-  base="\${expired%.dump.age}"
+  base="${expired%.dump.age}"
   rm -f "$expired" "$expired.sha256"
   rm -f "$base.files.tar.gz.age" "$base.files.tar.gz.age.sha256"
 done < <(
