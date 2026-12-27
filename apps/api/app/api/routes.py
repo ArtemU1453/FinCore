@@ -2163,9 +2163,9 @@ def confirm_receipt(
     receipt = _load_receipt(db, receipt_id, for_update=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
-    _require_receipt_version(receipt, expected_version)
     if receipt.status == "confirmed" and receipt.transaction_id is not None:
         return _receipt_payload(db, receipt)
+    _require_receipt_version(receipt, expected_version)
     if receipt.status == "rejected":
         raise HTTPException(status_code=409, detail="Отклонённый чек нельзя провести.")
     if not payload.reviewed:
