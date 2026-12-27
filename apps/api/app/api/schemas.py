@@ -396,6 +396,7 @@ class ReceiptUpdate(BaseModel):
 
 class ReceiptConfirmCreate(BaseModel):
     account_id: UUID
+    reviewed: bool
 
 
 class ReceiptItemRead(BaseModel):
