@@ -1,3 +1,4 @@
+import os
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
@@ -29,6 +30,7 @@ client = TestClient(app)
 
 
 def setup_function() -> None:
+    os.environ["FINCORE_ALLOW_SETUP"] = "true"
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     with TestingSessionLocal() as db:
@@ -39,6 +41,11 @@ def setup_function() -> None:
             ]
         )
         db.commit()
+    setup_response = client.post(
+        "/api/v1/auth/setup",
+        json={"password": "StrongTestPassphrase#2026"},
+    )
+    assert setup_response.status_code == 201
 
 
 def teardown_module() -> None:
@@ -168,3 +175,46 @@ def test_transaction_rejects_mismatched_account_currency() -> None:
         },
     )
     assert response.status_code == 422
+
+
+
+def test_setup_is_one_time() -> None:
+    response = client.post(
+        "/api/v1/auth/setup",
+        json={"password": "AnotherStrongPassphrase#2026"},
+    )
+    assert response.status_code == 409
+
+
+def test_logout_revokes_session_and_login_restores_access() -> None:
+    logout_response = client.post("/api/v1/auth/logout")
+    assert logout_response.status_code == 200
+    assert client.get("/api/v1/accounts").status_code == 401
+
+    login_response = client.post(
+        "/api/v1/auth/login",
+        json={"password": "StrongTestPassphrase#2026"},
+    )
+    assert login_response.status_code == 200
+    assert client.get("/api/v1/accounts").status_code == 200
+
+
+def test_finance_endpoints_require_authentication() -> None:
+    client.cookies.clear()
+    response = client.get("/api/v1/accounts")
+    assert response.status_code == 401
+    login_response = client.post(
+        "/api/v1/auth/login",
+        json={"password": "StrongTestPassphrase#2026"},
+    )
+    assert login_response.status_code == 200
+
+
+
+def test_owner_setup_requires_explicit_enable(monkeypatch) -> None:
+    monkeypatch.setenv("FINCORE_ALLOW_SETUP", "false")
+    response = client.post(
+        "/api/v1/auth/setup",
+        json={"password": "AnotherStrongPassphrase#2026"},
+    )
+    assert response.status_code == 403

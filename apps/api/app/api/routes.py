@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.api.auth import require_auth
 from app.api.deps import get_db
 from app.api.schemas import AccountCreate, AccountRead, TransactionCreate, TransactionRead
 from app.domain.ledger import build_transfer_movements
@@ -17,7 +18,11 @@ from app.models.ledger import (
     Transaction,
 )
 
-router = APIRouter(prefix="/api/v1", tags=["finance"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["finance"],
+    dependencies=[Depends(require_auth)],
+)
 
 
 def _account_balance(db: Session, account: Account) -> int:
