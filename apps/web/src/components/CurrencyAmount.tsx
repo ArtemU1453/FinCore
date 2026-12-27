@@ -1,5 +1,3 @@
-import bynSymbol from "../assets/byn-symbol.svg";
-
 type CurrencyAmountProps = {
   amountMinor: string | number;
   currency: string;
@@ -11,6 +9,10 @@ export function CurrencyAmount({
   currency,
   minorUnits = 2,
 }: CurrencyAmountProps) {
+  if (typeof amountMinor === "number" && !Number.isSafeInteger(amountMinor)) {
+    throw new RangeError("amountMinor must be a safe integer or an integer string.");
+  }
+
   const minor = BigInt(amountMinor);
   const scale = 10n ** BigInt(minorUnits);
   const negative = minor < 0n;
@@ -23,14 +25,13 @@ export function CurrencyAmount({
   const formattedFraction = minorUnits > 0
     ? `,${fraction.toString().padStart(minorUnits, "0")}`
     : "";
-
   const formatted = `${negative ? "−" : ""}${formattedWhole}${formattedFraction}`;
 
   if (currency === "BYN") {
     return (
       <span className="currency-amount">
         {formatted}
-        <img className="currency-symbol" src={bynSymbol} alt="Знак белорусского рубля" />
+        <span className="currency-symbol" role="img" aria-label="Знак белорусского рубля" />
       </span>
     );
   }
