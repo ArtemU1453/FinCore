@@ -145,6 +145,43 @@ export type Transaction = {
   exchange_fee_currency_code?: string | null;
 };
 
+
+export type BudgetLimit = {
+  category_id: string;
+  category_name: string;
+  limit_minor: number;
+  spent_minor: number;
+  remaining_minor: number;
+  usage_percent: string;
+};
+
+export type Budget = {
+  id: string;
+  name: string;
+  period_type: "monthly" | "custom";
+  start_date: string;
+  end_date: string;
+  currency_code: string;
+  total_limit_minor: number | null;
+  total_spent_minor: number;
+  total_remaining_minor: number | null;
+  usage_percent: string | null;
+  unconverted_allocations: number;
+  is_complete: boolean;
+  is_active: boolean;
+  limits: BudgetLimit[];
+};
+
+export type BudgetPayload = {
+  name: string;
+  period_type: "monthly" | "custom";
+  start_date: string;
+  end_date: string;
+  currency_code: string;
+  total_limit_minor?: number;
+  limits: Array<{ category_id: string; limit_minor: number }>;
+};
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -197,6 +234,9 @@ async function downloadExport(format: "json" | "csv"): Promise<{ blob: Blob; fil
 }
 
 export const api = {
+  budgets: () => request<Budget[]>("/budgets"),
+  createBudget: (payload: BudgetPayload) => request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),
+  archiveBudget: (budgetId: string) => request<void>(`/budgets/${encodeURIComponent(budgetId)}`, { method: "DELETE" }),
   downloadExport,
   exchangeRates: (asOf?: string) =>
     request<ExchangeRate[]>(`/exchange-rates${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ""}`),
