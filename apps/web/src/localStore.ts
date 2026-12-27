@@ -1,21 +1,16 @@
-import type { Account, Category, Currency, ExchangeRate, Transaction } from "./api";
-
-export type TransactionPayload = {
-  transaction_type: "income" | "expense" | "transfer";
-  account_id: string;
-  target_account_id?: string;
-  amount_minor: number;
-  currency_code: string;
-  category_id?: string;
-  occurred_at: string;
-  local_date: string;
-  time_zone: string;
-  description?: string;
-};
+import type {
+  Account,
+  Category,
+  Currency,
+  ExchangePayload,
+  ExchangeRate,
+  Transaction,
+  TransactionPayload,
+} from "./api";
 
 export type PendingTransaction = {
   idempotencyKey: string;
-  payload: TransactionPayload;
+  payload: TransactionPayload | ExchangePayload;
   createdAt: number;
   attempts: number;
   lastError?: string;

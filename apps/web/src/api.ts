@@ -62,9 +62,36 @@ export type ExchangeRateSyncResult = {
   latest_rate_date: string | null;
 };
 
+export type TransactionPayload = {
+  transaction_type: "income" | "expense" | "transfer";
+  account_id: string;
+  target_account_id?: string;
+  amount_minor: number;
+  currency_code: string;
+  category_id?: string;
+  occurred_at: string;
+  local_date: string;
+  time_zone: string;
+  description?: string;
+};
+
+export type ExchangePayload = {
+  transaction_type: "fx_exchange";
+  source_account_id: string;
+  target_account_id: string;
+  source_amount_minor: number;
+  target_amount_minor: number;
+  fee_amount_minor: number;
+  fee_category_id?: string;
+  occurred_at: string;
+  local_date: string;
+  time_zone: string;
+  description?: string;
+};
+
 export type Transaction = {
   id: string;
-  transaction_type: "income" | "expense" | "transfer";
+  transaction_type: "income" | "expense" | "transfer" | "fx_exchange";
   status: string;
   occurred_at: string;
   local_date: string;
@@ -75,6 +102,11 @@ export type Transaction = {
     amount_minor: number;
     currency_code: string;
   }>;
+  exchange_source_amount_minor?: number | null;
+  exchange_target_amount_minor?: number | null;
+  exchange_rate?: string | number | null;
+  exchange_fee_minor?: number;
+  exchange_fee_currency_code?: string | null;
 };
 
 export class ApiError extends Error {
@@ -178,18 +210,13 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   transactions: () => request<Transaction[]>("/transactions?limit=30&offset=0"),
-  createTransaction: (payload: {
-    transaction_type: "income" | "expense" | "transfer";
-    account_id: string;
-    target_account_id?: string;
-    amount_minor: number;
-    currency_code: string;
-    category_id?: string;
-    occurred_at: string;
-    local_date: string;
-    time_zone: string;
-    description?: string;
-  }, idempotencyKey: string) =>
+  createExchange: (payload: ExchangePayload, idempotencyKey: string) =>
+    request<Transaction>("/exchanges", {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(payload),
+    }),
+  createTransaction: (payload: TransactionPayload, idempotencyKey: string) =>
     request<Transaction>("/transactions", {
       method: "POST",
       headers: { "Idempotency-Key": idempotencyKey },

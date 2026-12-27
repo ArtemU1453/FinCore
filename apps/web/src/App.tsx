@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type ExchangeRate, type Transaction } from "./api";
+import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -15,7 +15,7 @@ import {
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
 type View = "overview" | "transactions" | "settings";
-type TransactionType = "income" | "expense" | "transfer";
+type TransactionType = "income" | "expense" | "transfer" | "exchange";
 
 function parseAmount(value: string, minorUnits: number, allowNegative = false): number {
   const normalized = value.trim().replace(/\s/g, "").replace(",", ".");
@@ -75,9 +75,10 @@ function dateLabel(value: string): string {
   }).format(new Date(`${value}T12:00:00`));
 }
 
-function transactionLabel(type: TransactionType): string {
+function transactionLabel(type: TransactionType | "fx_exchange"): string {
   if (type === "income") return "Доход";
   if (type === "expense") return "Расход";
+  if (type === "exchange" || type === "fx_exchange") return "Обмен валют";
   return "Перевод";
 }
 
@@ -125,6 +126,9 @@ export default function App() {
   const [targetAccountId, setTargetAccountId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [amount, setAmount] = useState("");
+  const [targetAmount, setTargetAmount] = useState("");
+  const [feeAmount, setFeeAmount] = useState("");
+  const [feeCategoryId, setFeeCategoryId] = useState("");
   const [description, setDescription] = useState("");
 
   const [showCategoryForm, setShowCategoryForm] = useState(false);
@@ -136,6 +140,8 @@ export default function App() {
   const currencyFor = (code: string) => currencies.find((item) => item.code === code);
   const selectedAccount = accounts.find((item) => item.id === accountId);
   const selectedCurrency = currencyFor(selectedAccount?.currency_code ?? "BYN");
+  const selectedTargetAccount = accounts.find((item) => item.id === targetAccountId);
+  const targetCurrency = currencyFor(selectedTargetAccount?.currency_code ?? "BYN");
   const totalBYN = accounts.reduce(
     (sum, account) => sum + (account.balance_byn_minor ?? 0),
     0,
@@ -204,7 +210,11 @@ export default function App() {
     let hasSynced = false;
     for (const item of pending) {
       try {
-        await api.createTransaction(item.payload, item.idempotencyKey);
+        if (item.payload.transaction_type === "fx_exchange") {
+          await api.createExchange(item.payload, item.idempotencyKey);
+        } else {
+          await api.createTransaction(item.payload, item.idempotencyKey);
+        }
         await removePendingTransaction(item.idempotencyKey);
         hasSynced = true;
       } catch (reason) {
@@ -388,32 +398,65 @@ export default function App() {
       if (!selectedAccount || !selectedCurrency) throw new Error("Выберите счёт.");
       const now = new Date();
       const { localDate, timeZone } = localDateAndZone(now);
-      const payload = {
-        transaction_type: transactionType,
-        account_id: accountId,
-        amount_minor: parseAmount(amount, selectedCurrency.minor_units),
-        currency_code: selectedAccount.currency_code,
-        occurred_at: now.toISOString(),
-        local_date: localDate,
-        time_zone: timeZone,
-        description: description.trim() || undefined,
-      };
       const idempotencyKey = crypto.randomUUID();
-      const transactionPayload = transactionType === "transfer"
-        ? { ...payload, target_account_id: targetAccountId }
-        : { ...payload, category_id: categoryId };
+      let payload: TransactionPayload | ExchangePayload;
 
-      if (transactionType === "transfer" && !targetAccountId) {
-        throw new Error("Выберите счёт-получатель.");
-      }
-      if (transactionType !== "transfer" && !categoryId) {
-        throw new Error("Выберите категорию.");
+      if (transactionType === "exchange") {
+        if (!selectedTargetAccount || !targetCurrency) {
+          throw new Error("Выберите счёт зачисления.");
+        }
+        if (selectedTargetAccount.currency_code === selectedAccount.currency_code) {
+          throw new Error("Для обмена выберите счёт в другой валюте.");
+        }
+        const sourceAmountMinor = parseAmount(amount, selectedCurrency.minor_units);
+        const targetAmountMinor = parseAmount(targetAmount, targetCurrency.minor_units);
+        const feeAmountMinor = feeAmount.trim()
+          ? parseAmount(feeAmount, selectedCurrency.minor_units)
+          : 0;
+        if (feeAmountMinor > 0 && !feeCategoryId) {
+          throw new Error("Для комиссии выберите категорию расходов.");
+        }
+        payload = {
+          transaction_type: "fx_exchange",
+          source_account_id: selectedAccount.id,
+          target_account_id: selectedTargetAccount.id,
+          source_amount_minor: sourceAmountMinor,
+          target_amount_minor: targetAmountMinor,
+          fee_amount_minor: feeAmountMinor,
+          fee_category_id: feeAmountMinor > 0 ? feeCategoryId : undefined,
+          occurred_at: now.toISOString(),
+          local_date: localDate,
+          time_zone: timeZone,
+          description: description.trim() || undefined,
+        };
+      } else {
+        const standardPayload = {
+          transaction_type: transactionType,
+          account_id: accountId,
+          amount_minor: parseAmount(amount, selectedCurrency.minor_units),
+          currency_code: selectedAccount.currency_code,
+          occurred_at: now.toISOString(),
+          local_date: localDate,
+          time_zone: timeZone,
+          description: description.trim() || undefined,
+        };
+        if (transactionType === "transfer") {
+          if (!targetAccountId) throw new Error("Выберите счёт-получатель.");
+          payload = { ...standardPayload, target_account_id: targetAccountId };
+        } else {
+          if (!categoryId) throw new Error("Выберите категорию.");
+          payload = { ...standardPayload, category_id: categoryId };
+        }
       }
 
       let queuedLocally = !navigator.onLine;
       if (!queuedLocally) {
         try {
-          await api.createTransaction(transactionPayload, idempotencyKey);
+          if (payload.transaction_type === "fx_exchange") {
+            await api.createExchange(payload, idempotencyKey);
+          } else {
+            await api.createTransaction(payload, idempotencyKey);
+          }
         } catch (reason) {
           if (reason instanceof ApiError && reason.status < 500) throw reason;
           queuedLocally = true;
@@ -422,19 +465,21 @@ export default function App() {
       if (queuedLocally) {
         await enqueueTransaction({
           idempotencyKey,
-          payload: transactionPayload,
+          payload,
           createdAt: Date.now(),
           attempts: 0,
         });
         setPendingTransactions(await listPendingTransactions());
       }
       setAmount("");
+      setTargetAmount("");
+      setFeeAmount("");
+      setFeeCategoryId("");
       setDescription("");
       setShowTransactionForm(false);
       await loadDashboard();
     });
   }
-
 
   function handleAddPasskey() {
     void runAction(async () => {
@@ -701,20 +746,27 @@ export default function App() {
                       onChange={(event) => {
                         setTransactionType(event.target.value as TransactionType);
                         setCategoryId("");
+                        setFeeCategoryId("");
+                        setTargetAmount("");
+                        setFeeAmount("");
                         setShowCategoryForm(false);
                       }}
                     >
                     <option value="expense">Расход</option>
                     <option value="income">Доход</option>
                     <option value="transfer">Перевод между своими счетами</option>
+                    <option value="exchange">Обмен валют</option>
                   </select>
                 </label>
-                <label className="wide-field">Счёт
+                <label className="wide-field">{transactionType === "exchange" ? "Счёт списания" : "Счёт"}
                   <select
                     value={accountId}
                     onChange={(event) => {
                       setAccountId(event.target.value);
                       setTargetAccountId("");
+                      setTargetAmount("");
+                      setFeeAmount("");
+                      setFeeCategoryId("");
                     }}
                     required
                   >
@@ -722,11 +774,17 @@ export default function App() {
                     {accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency_code}</option>)}
                   </select>
                 </label>
-                {transactionType === "transfer" ? (
-                  <label className="wide-field">Счёт-получатель
-                    <select value={targetAccountId} onChange={(event) => setTargetAccountId(event.target.value)} required>
+                {(transactionType === "transfer" || transactionType === "exchange") ? (
+                  <label className="wide-field">{transactionType === "exchange" ? "Счёт зачисления" : "Счёт-получатель"}
+                    <select value={targetAccountId} onChange={(event) => { setTargetAccountId(event.target.value); setTargetAmount(""); }} required>
                       <option value="">Выберите счёт</option>
-                      {accounts.filter((account) => account.id !== accountId && account.currency_code === selectedAccount?.currency_code).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                      {accounts.filter((account) =>
+                        account.id !== accountId && (
+                          transactionType === "exchange"
+                            ? account.currency_code !== selectedAccount?.currency_code
+                            : account.currency_code === selectedAccount?.currency_code
+                        )
+                      ).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency_code}</option>)}
                     </select>
                   </label>
                 ) : (
@@ -740,13 +798,29 @@ export default function App() {
                     </div>
                   </label>
                 )}
-                <label className="wide-field">Сумма ({selectedAccount?.currency_code ?? "BYN"})
+                <label className="wide-field">{transactionType === "exchange" ? `Сумма обмена (${selectedAccount?.currency_code ?? "BYN"})` : `Сумма (${selectedAccount?.currency_code ?? "BYN"})`}
                   <input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0,00" required />
                 </label>
+                {transactionType === "exchange" && (
+                  <>
+                    <label className="wide-field">Сумма зачисления ({selectedTargetAccount?.currency_code ?? "валюта счёта"})
+                      <input inputMode="decimal" value={targetAmount} onChange={(event) => setTargetAmount(event.target.value)} placeholder="0,00" required />
+                    </label>
+                    <label className="wide-field">Комиссия ({selectedAccount?.currency_code ?? "BYN"}, если есть)
+                      <input inputMode="decimal" value={feeAmount} onChange={(event) => setFeeAmount(event.target.value)} placeholder="0,00" />
+                    </label>
+                    <label className="wide-field">Категория комиссии
+                      <select value={feeCategoryId} onChange={(event) => setFeeCategoryId(event.target.value)}>
+                        <option value="">Выберите, если есть комиссия</option>
+                        {categories.filter((category) => category.category_type === "expense").map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                      </select>
+                    </label>
+                  </>
+                )}
                 <label className="wide-field">Комментарий
                   <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Необязательно" maxLength={240} />
                 </label>
-                {showCategoryForm && transactionType !== "transfer" && (
+                {showCategoryForm && transactionType !== "transfer" && transactionType !== "exchange" && (
                   <div className="nested-form wide-field">
                     <label>Новая категория
                       <input value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder="Название категории" required />
@@ -766,7 +840,11 @@ export default function App() {
                   </div>
                 )}
                 <button className="primary-button wide-field" type="submit" disabled={busy || accounts.length === 0}>Провести операцию</button>
-                <p className="form-hint wide-field">Переводы между своими счетами не учитываются как доход или расход.</p>
+                <p className="form-hint wide-field">
+                  {transactionType === "exchange"
+                    ? "Обмен фиксирует обе суммы и фактический курс. Комиссия списывается отдельно с исходного счёта."
+                    : "Переводы между своими счетами не учитываются как доход или расход."}
+                </p>
               </form>
             </section>
           )}
@@ -926,7 +1004,7 @@ function TransactionList({
     return (
       <div className="empty-state compact-empty">
         <strong>Операций пока нет</strong>
-        <p>Добавьте доход, расход или перевод, чтобы начать историю.</p>
+        <p>Добавьте доход, расход, перевод или обмен, чтобы начать историю.</p>
       </div>
     );
   }
@@ -935,27 +1013,73 @@ function TransactionList({
     <div className="transaction-list">
       {transactions.map((transaction) => {
         const movement = transaction.movements[0];
+        const targetMovement = transaction.movements[1];
         const account = accounts.find((item) => item.id === movement?.account_id);
+        const targetAccount = accounts.find((item) => item.id === targetMovement?.account_id);
         const currency = currencies.find((item) => item.code === movement?.currency_code);
+        const targetCurrency = currencies.find((item) => item.code === targetMovement?.currency_code);
+        const feeCurrency = currencies.find((item) => item.code === transaction.exchange_fee_currency_code);
         const amountMinor = movement?.amount_minor ?? 0;
         const isIncome = transaction.transaction_type === "income";
         const isTransfer = transaction.transaction_type === "transfer";
+        const isExchange = transaction.transaction_type === "fx_exchange";
+        const title = transaction.description || (
+          isExchange
+            ? `Обмен ${movement?.currency_code ?? ""} → ${targetMovement?.currency_code ?? ""}`
+            : transactionLabel(transaction.transaction_type)
+        );
         return (
           <article className="transaction-row" key={transaction.id}>
-            <div className={isIncome ? "transaction-icon income-icon" : isTransfer ? "transaction-icon transfer-icon" : "transaction-icon expense-icon"}>
-              {isIncome ? "↙" : isTransfer ? "⇄" : "↗"}
+            <div className={isIncome ? "transaction-icon income-icon" : isTransfer || isExchange ? "transaction-icon transfer-icon" : "transaction-icon expense-icon"}>
+              {isIncome ? "↙" : isTransfer || isExchange ? "⇄" : "↗"}
             </div>
             <div className="transaction-meta">
-              <strong>{transaction.description || transactionLabel(transaction.transaction_type)}</strong>
-              <span>{dateLabel(transaction.local_date)} · {account?.name ?? transactionLabel(transaction.transaction_type)}</span>
+              <strong>{title}</strong>
+              <span>
+                {dateLabel(transaction.local_date)} · {account?.name ?? transactionLabel(transaction.transaction_type)}
+                {isExchange && targetAccount ? ` → ${targetAccount.name}` : ""}
+              </span>
             </div>
-            <div className={isIncome ? "transaction-amount positive" : isTransfer ? "transaction-amount" : "transaction-amount negative"}>
-              <CurrencyAmount
-                amountMinor={Math.abs(amountMinor)}
-                currency={movement?.currency_code ?? "BYN"}
-                minorUnits={currency?.minor_units ?? 2}
-              />
-            </div>
+            {isExchange ? (
+              <div className="exchange-transaction-amount">
+                <strong>
+                  −<CurrencyAmount
+                    amountMinor={transaction.exchange_source_amount_minor ?? Math.abs(amountMinor)}
+                    currency={movement?.currency_code ?? "BYN"}
+                    minorUnits={currency?.minor_units ?? 2}
+                  />
+                </strong>
+                <strong>
+                  +<CurrencyAmount
+                    amountMinor={transaction.exchange_target_amount_minor ?? Math.abs(targetMovement?.amount_minor ?? 0)}
+                    currency={targetMovement?.currency_code ?? "BYN"}
+                    minorUnits={targetCurrency?.minor_units ?? 2}
+                  />
+                </strong>
+                {transaction.exchange_rate != null && (
+                  <small>
+                    Курс: 1 {movement?.currency_code ?? ""} = {rateLabel(String(transaction.exchange_rate))} {targetMovement?.currency_code ?? ""}
+                  </small>
+                )}
+                {(transaction.exchange_fee_minor ?? 0) > 0 && (
+                  <small>
+                    Комиссия: <CurrencyAmount
+                      amountMinor={transaction.exchange_fee_minor ?? 0}
+                      currency={transaction.exchange_fee_currency_code ?? "BYN"}
+                      minorUnits={feeCurrency?.minor_units ?? 2}
+                    />
+                  </small>
+                )}
+              </div>
+            ) : (
+              <div className={isIncome ? "transaction-amount positive" : isTransfer ? "transaction-amount" : "transaction-amount negative"}>
+                <CurrencyAmount
+                  amountMinor={Math.abs(amountMinor)}
+                  currency={movement?.currency_code ?? "BYN"}
+                  minorUnits={currency?.minor_units ?? 2}
+                />
+              </div>
+            )}
           </article>
         );
       })}

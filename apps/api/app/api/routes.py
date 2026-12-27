@@ -19,6 +19,7 @@ from app.api.schemas import (
     AccountRead,
     CategoryCreate,
     CategoryRead,
+    ExchangeCreate,
     ExchangeRateOverrideCreate,
     ExchangeRateRead,
     ExchangeRateSyncResult,
@@ -433,6 +434,13 @@ def export_json(db: Session = Depends(get_db)) -> Response:
                 "created_at": item.created_at.isoformat(),
                 "posted_at": item.posted_at.isoformat() if item.posted_at else None,
                 "version": item.version,
+                "exchange_source_amount_minor": item.exchange_source_amount_minor,
+                "exchange_target_amount_minor": item.exchange_target_amount_minor,
+                "exchange_rate": (
+                    str(item.exchange_rate) if item.exchange_rate is not None else None
+                ),
+                "exchange_fee_minor": item.exchange_fee_minor,
+                "exchange_fee_currency_code": item.exchange_fee_currency_code,
                 "movements": [
                     {
                         "id": str(movement.id),
@@ -498,6 +506,11 @@ def export_transactions_csv(db: Session = Depends(get_db)) -> Response:
             "source",
             "movements_json",
             "allocations_json",
+            "exchange_source_amount_minor",
+            "exchange_target_amount_minor",
+            "exchange_rate",
+            "exchange_fee_minor",
+            "exchange_fee_currency_code",
         ]
     )
     for item in transactions:
@@ -532,6 +545,11 @@ def export_transactions_csv(db: Session = Depends(get_db)) -> Response:
                 item.source,
                 json.dumps(movements, ensure_ascii=False, separators=(",", ":")),
                 json.dumps(allocations, ensure_ascii=False, separators=(",", ":")),
+                item.exchange_source_amount_minor or "",
+                item.exchange_target_amount_minor or "",
+                str(item.exchange_rate) if item.exchange_rate is not None else "",
+                item.exchange_fee_minor,
+                item.exchange_fee_currency_code or "",
             ]
         )
 
@@ -666,6 +684,170 @@ def create_transaction(
     ]
     if allocation is not None:
         transaction.allocations = [allocation]
+
+    db.add(transaction)
+    db.flush()
+    db.add(
+        IdempotencyRecord(
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+            transaction_id=transaction.id,
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        concurrent_record = db.get(IdempotencyRecord, idempotency_key)
+        if concurrent_record is None:
+            raise
+        if concurrent_record.request_hash != request_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key уже использован для другой операции.",
+            )
+        concurrent_transaction = db.scalar(
+            select(Transaction)
+            .options(selectinload(Transaction.movements))
+            .where(Transaction.id == concurrent_record.transaction_id)
+        )
+        if concurrent_transaction is None:
+            raise HTTPException(status_code=409, detail="Запись идемпотентности повреждена.")
+        return concurrent_transaction
+
+    db.refresh(transaction)
+    return db.scalar(
+        select(Transaction)
+        .options(selectinload(Transaction.movements))
+        .where(Transaction.id == transaction.id)
+    )
+
+
+@router.post(
+    "/exchanges",
+    response_model=TransactionRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_exchange(
+    payload: ExchangeCreate,
+    idempotency_key: str = Header(
+        alias="Idempotency-Key",
+        min_length=16,
+        max_length=128,
+    ),
+    db: Session = Depends(get_db),
+) -> Transaction:
+    canonical_payload = json.dumps(
+        payload.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    request_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+    existing_record = db.get(IdempotencyRecord, idempotency_key)
+    if existing_record is not None:
+        if existing_record.request_hash != request_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key уже использован для другой операции.",
+            )
+        existing_transaction = db.scalar(
+            select(Transaction)
+            .options(selectinload(Transaction.movements))
+            .where(Transaction.id == existing_record.transaction_id)
+        )
+        if existing_transaction is None:
+            raise HTTPException(status_code=409, detail="Запись идемпотентности повреждена.")
+        return existing_transaction
+
+    source = db.get(Account, payload.source_account_id)
+    target = db.get(Account, payload.target_account_id)
+    if source is None or not source.is_active:
+        raise HTTPException(status_code=404, detail="Счёт списания не найден или отключён.")
+    if target is None or not target.is_active:
+        raise HTTPException(status_code=404, detail="Счёт зачисления не найден или отключён.")
+    if source.id == target.id:
+        raise HTTPException(status_code=422, detail="Для обмена нужны два разных счёта.")
+    if source.currency_code == target.currency_code:
+        raise HTTPException(
+            status_code=422,
+            detail="Валюты счетов совпадают. Используйте обычный перевод.",
+        )
+    if (
+        payload.source_amount_minor + payload.fee_amount_minor > 9_223_372_036_854_775_807
+        or payload.target_amount_minor > 9_223_372_036_854_775_807
+    ):
+        raise HTTPException(status_code=422, detail="Сумма списания превышает допустимый предел.")
+
+    source_currency = db.get(Currency, source.currency_code)
+    target_currency = db.get(Currency, target.currency_code)
+    if (
+        source_currency is None
+        or target_currency is None
+        or not source_currency.is_active
+        or not target_currency.is_active
+    ):
+        raise HTTPException(status_code=422, detail="Валюта одного из счетов не найдена.")
+
+    fee_allocation: CategoryAllocation | None = None
+    if payload.fee_amount_minor > 0:
+        fee_category = db.get(Category, payload.fee_category_id)
+        if fee_category is None or not fee_category.is_active:
+            raise HTTPException(
+                status_code=404,
+                detail="Категория комиссии не найдена или отключена.",
+            )
+        if fee_category.category_type != "expense":
+            raise HTTPException(
+                status_code=422,
+                detail="Комиссия должна относиться к категории расходов.",
+            )
+        fee_allocation = CategoryAllocation(
+            category_id=fee_category.id,
+            direction="expense",
+            amount_minor=payload.fee_amount_minor,
+            currency_code=source.currency_code,
+        )
+
+    source_major = Decimal(payload.source_amount_minor) / (
+        Decimal(10) ** source_currency.minor_units
+    )
+    target_major = Decimal(payload.target_amount_minor) / (
+        Decimal(10) ** target_currency.minor_units
+    )
+    exchange_rate = (target_major / source_major).quantize(
+        Decimal("0.000000000001"),
+        rounding=ROUND_HALF_UP,
+    )
+
+    transaction = Transaction(
+        transaction_type="fx_exchange",
+        status="posted",
+        occurred_at=payload.occurred_at,
+        local_date=payload.local_date,
+        time_zone=payload.time_zone,
+        description=payload.description,
+        source="manual",
+        posted_at=datetime.now(timezone.utc),
+        exchange_source_amount_minor=payload.source_amount_minor,
+        exchange_target_amount_minor=payload.target_amount_minor,
+        exchange_rate=exchange_rate,
+        exchange_fee_minor=payload.fee_amount_minor,
+        exchange_fee_currency_code=source.currency_code,
+    )
+    transaction.movements = [
+        AccountMovement(
+            account_id=source.id,
+            amount_minor=-(payload.source_amount_minor + payload.fee_amount_minor),
+            currency_code=source.currency_code,
+        ),
+        AccountMovement(
+            account_id=target.id,
+            amount_minor=payload.target_amount_minor,
+            currency_code=target.currency_code,
+        ),
+    ]
+    if fee_allocation is not None:
+        transaction.allocations = [fee_allocation]
 
     db.add(transaction)
     db.flush()

@@ -77,6 +77,15 @@ class Transaction(Base):
             "source IN ('manual', 'receipt', 'import', 'system')",
             name="ck_transaction_source",
         ),
+        CheckConstraint("exchange_fee_minor >= 0", name="ck_transaction_exchange_fee_nonnegative"),
+        CheckConstraint(
+            "transaction_type != 'fx_exchange' OR ("
+            "exchange_source_amount_minor IS NOT NULL AND exchange_source_amount_minor > 0 "
+            "AND exchange_target_amount_minor IS NOT NULL AND exchange_target_amount_minor > 0 "
+            "AND exchange_rate IS NOT NULL AND exchange_rate > 0 "
+            "AND exchange_fee_currency_code IS NOT NULL)",
+            name="ck_transaction_fx_exchange_fields",
+        ),
         Index("ix_transactions_local_date", "local_date"),
     )
 
@@ -93,6 +102,13 @@ class Transaction(Base):
     )
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+    exchange_source_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    exchange_target_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(24, 12))
+    exchange_fee_minor: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    exchange_fee_currency_code: Mapped[str | None] = mapped_column(ForeignKey("currencies.code"))
 
     movements: Mapped[list["AccountMovement"]] = relationship(back_populates="transaction")
     allocations: Mapped[list["CategoryAllocation"]] = relationship(back_populates="transaction")
