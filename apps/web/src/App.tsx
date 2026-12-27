@@ -266,6 +266,21 @@ export default function App() {
     });
   }
 
+  function handleExport(format: "json" | "csv") {
+    void runAction(async () => {
+      if (!navigator.onLine) throw new Error("Для экспорта требуется подключение к FinCore.");
+      const { blob, filename } = await api.downloadExport(format);
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    });
+  }
+
   function handleLogout() {
     void runAction(async () => {
       if (pendingTransactions.length > 0) {
@@ -711,6 +726,16 @@ export default function App() {
             <h3>Валюта отчётности</h3>
             <div className="setting-value"><CurrencyAmount amountMinor={0} currency="BYN" minorUnits={2} /><span>Белорусский рубль</span></div>
             <p className="muted">Все сводные отчёты будут приводиться к BYN. Остатки в других валютах показываются отдельно, пока не подключён исторический курс.</p>
+          </section>
+          <section className="surface-card settings-card">
+            <p className="eyebrow">ВАШИ ДАННЫЕ</p>
+            <h3>Экспорт и резервная копия</h3>
+            <p className="muted">JSON содержит счета, категории, валюты, курсы и все операции с движениями и распределениями. CSV подходит для просмотра истории операций в таблицах.</p>
+            <div className="export-actions">
+              <button className="primary-button" onClick={() => handleExport("json")} disabled={busy || !isOnline}>Скачать полный JSON</button>
+              <button className="secondary-button" onClick={() => handleExport("csv")} disabled={busy || !isOnline}>Экспорт операций CSV</button>
+            </div>
+            {!isOnline && <p className="form-hint">Экспорт доступен после восстановления подключения.</p>}
           </section>
           <button className="secondary-button logout-button" onClick={handleLogout} disabled={busy}>Выйти из FinCore</button>
         </>

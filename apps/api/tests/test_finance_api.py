@@ -1,6 +1,10 @@
+import csv
+import io
+import json
 import os
 from datetime import date, datetime, timezone
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -291,3 +295,58 @@ def test_idempotency_key_cannot_be_reused_for_different_payload() -> None:
     payload["amount_minor"] = 2_000
     response = client.post("/api/v1/transactions", headers=headers, json=payload)
     assert response.status_code == 409
+
+
+
+def test_manual_exports_include_full_transaction_movements_and_allocations() -> None:
+    account_id = create_account("Основной BYN")
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(Category(id=category_id, name="Продукты", category_type="expense"))
+        db.commit()
+
+    occurred_at = datetime.now(timezone.utc)
+    local_date = occurred_at.astimezone(ZoneInfo("Europe/Minsk")).date().isoformat()
+    transaction_response = client.post(
+        "/api/v1/transactions",
+        headers={"Idempotency-Key": "export-test-operation-0001"},
+        json={
+            "transaction_type": "expense",
+            "account_id": account_id,
+            "amount_minor": 12_345,
+            "currency_code": "BYN",
+            "category_id": str(category_id),
+            "occurred_at": occurred_at.isoformat(),
+            "local_date": local_date,
+            "time_zone": "Europe/Minsk",
+            "description": "Покупка для экспорта",
+        },
+    )
+    assert transaction_response.status_code == 201
+    transaction_id = transaction_response.json()["id"]
+
+    json_response = client.get("/api/v1/export/json")
+    assert json_response.status_code == 200
+    assert "attachment;" in json_response.headers["content-disposition"]
+    assert json_response.headers["cache-control"] == "no-store"
+    backup = json_response.json()
+    assert backup["schema_version"] == 1
+    assert backup["base_currency_code"] == "BYN"
+    assert any(account["id"] == account_id for account in backup["accounts"])
+    exported_transaction = next(
+        item for item in backup["transactions"] if item["id"] == transaction_id
+    )
+    assert exported_transaction["movements"][0]["amount_minor"] == -12_345
+    assert exported_transaction["allocations"][0]["category_name"] == "Продукты"
+
+    csv_response = client.get("/api/v1/export/transactions.csv")
+    assert csv_response.status_code == 200
+    assert "attachment;" in csv_response.headers["content-disposition"]
+    rows = list(
+        csv.DictReader(io.StringIO(csv_response.content.decode("utf-8-sig")))
+    )
+    exported_row = next(row for row in rows if row["transaction_id"] == transaction_id)
+    movement_rows = json.loads(exported_row["movements_json"])
+    allocation_rows = json.loads(exported_row["allocations_json"])
+    assert movement_rows[0]["amount_minor"] == -12_345
+    assert allocation_rows[0]["category_name"] == "Продукты"

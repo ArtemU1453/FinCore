@@ -85,7 +85,27 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
+async function downloadExport(format: "json" | "csv"): Promise<{ blob: Blob; filename: string }> {
+  const path = format === "json" ? "/export/json" : "/export/transactions.csv";
+  const response = await fetch(`${API_BASE}${path}`, { credentials: "include" });
+  if (!response.ok) {
+    let message = `Ошибка экспорта: ${response.status}`;
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (body.detail) message = body.detail;
+    } catch {
+      // Keep the HTTP status message when the response has no JSON body.
+    }
+    throw new ApiError(message, response.status);
+  }
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const filename = disposition.match(/filename="([^"]+)"/i)?.[1]
+    ?? (format === "json" ? "fincore-backup.json" : "fincore-transactions.csv");
+  return { blob: await response.blob(), filename };
+}
+
 export const api = {
+  downloadExport,
   authStatus: () => request<AuthStatus>("/auth/status"),
   authMe: () => request<{ authenticated: boolean; owner_configured: boolean }>("/auth/me"),
   setup: (password: string) =>

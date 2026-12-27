@@ -1,9 +1,11 @@
+import csv
 import hashlib
+import io
 import json
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -25,6 +27,7 @@ from app.models.ledger import (
     Category,
     CategoryAllocation,
     Currency,
+    ExchangeRate,
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
@@ -174,6 +177,203 @@ def list_transactions(
             .limit(limit)
             .offset(offset)
         ).all()
+    )
+
+
+@router.get("/export/json")
+def export_json(db: Session = Depends(get_db)) -> Response:
+    currencies = db.scalars(select(Currency).order_by(Currency.code)).all()
+    accounts = db.scalars(select(Account).order_by(Account.created_at, Account.id)).all()
+    categories = db.scalars(select(Category).order_by(Category.name, Category.id)).all()
+    exchange_rates = db.scalars(
+        select(ExchangeRate).order_by(ExchangeRate.rate_date, ExchangeRate.id)
+    ).all()
+    transactions = db.scalars(
+        select(Transaction)
+        .options(
+            selectinload(Transaction.movements),
+            selectinload(Transaction.allocations),
+        )
+        .order_by(Transaction.occurred_at, Transaction.created_at, Transaction.id)
+    ).all()
+
+    account_names = {account.id: account.name for account in accounts}
+    category_names = {category.id: category.name for category in categories}
+    payload = {
+        "schema_version": 1,
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "base_currency_code": "BYN",
+        "currencies": [
+            {
+                "code": item.code,
+                "name": item.name,
+                "symbol_key": item.symbol_key,
+                "minor_units": item.minor_units,
+                "is_active": item.is_active,
+            }
+            for item in currencies
+        ],
+        "accounts": [
+            {
+                "id": str(item.id),
+                "name": item.name,
+                "account_type": item.account_type,
+                "currency_code": item.currency_code,
+                "opening_balance_minor": item.opening_balance_minor,
+                "opening_date": item.opening_date.isoformat(),
+                "is_active": item.is_active,
+                "notes": item.notes,
+                "created_at": item.created_at.isoformat(),
+                "version": item.version,
+            }
+            for item in accounts
+        ],
+        "categories": [
+            {
+                "id": str(item.id),
+                "parent_id": str(item.parent_id) if item.parent_id else None,
+                "name": item.name,
+                "category_type": item.category_type,
+                "icon": item.icon,
+                "is_active": item.is_active,
+            }
+            for item in categories
+        ],
+        "exchange_rates": [
+            {
+                "id": str(item.id),
+                "base_currency": item.base_currency,
+                "quote_currency": item.quote_currency,
+                "rate": str(item.rate),
+                "rate_date": item.rate_date.isoformat(),
+                "source": item.source,
+                "is_manual_override": item.is_manual_override,
+            }
+            for item in exchange_rates
+        ],
+        "transactions": [
+            {
+                "id": str(item.id),
+                "transaction_type": item.transaction_type,
+                "status": item.status,
+                "occurred_at": item.occurred_at.isoformat(),
+                "local_date": item.local_date.isoformat(),
+                "time_zone": item.time_zone,
+                "description": item.description,
+                "source": item.source,
+                "created_at": item.created_at.isoformat(),
+                "posted_at": item.posted_at.isoformat() if item.posted_at else None,
+                "version": item.version,
+                "movements": [
+                    {
+                        "id": str(movement.id),
+                        "account_id": str(movement.account_id),
+                        "account_name": account_names.get(movement.account_id),
+                        "amount_minor": movement.amount_minor,
+                        "currency_code": movement.currency_code,
+                    }
+                    for movement in item.movements
+                ],
+                "allocations": [
+                    {
+                        "id": str(allocation.id),
+                        "category_id": str(allocation.category_id),
+                        "category_name": category_names.get(allocation.category_id),
+                        "direction": allocation.direction,
+                        "amount_minor": allocation.amount_minor,
+                        "currency_code": allocation.currency_code,
+                    }
+                    for allocation in item.allocations
+                ],
+            }
+            for item in transactions
+        ],
+    }
+    filename = f"fincore-backup-{datetime.now(timezone.utc):%Y%m%d}.json"
+    return Response(
+        content=json.dumps(payload, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/export/transactions.csv")
+def export_transactions_csv(db: Session = Depends(get_db)) -> Response:
+    accounts = db.scalars(select(Account)).all()
+    categories = db.scalars(select(Category)).all()
+    account_names = {item.id: item.name for item in accounts}
+    category_names = {item.id: item.name for item in categories}
+    transactions = db.scalars(
+        select(Transaction)
+        .options(
+            selectinload(Transaction.movements),
+            selectinload(Transaction.allocations),
+        )
+        .order_by(Transaction.occurred_at, Transaction.created_at, Transaction.id)
+    ).all()
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(
+        [
+            "transaction_id",
+            "transaction_type",
+            "status",
+            "occurred_at",
+            "local_date",
+            "time_zone",
+            "description",
+            "source",
+            "movements_json",
+            "allocations_json",
+        ]
+    )
+    for item in transactions:
+        movements = [
+            {
+                "account_id": str(movement.account_id),
+                "account_name": account_names.get(movement.account_id, ""),
+                "amount_minor": movement.amount_minor,
+                "currency_code": movement.currency_code,
+            }
+            for movement in item.movements
+        ]
+        allocations = [
+            {
+                "category_id": str(allocation.category_id),
+                "category_name": category_names.get(allocation.category_id, ""),
+                "direction": allocation.direction,
+                "amount_minor": allocation.amount_minor,
+                "currency_code": allocation.currency_code,
+            }
+            for allocation in item.allocations
+        ]
+        writer.writerow(
+            [
+                str(item.id),
+                item.transaction_type,
+                item.status,
+                item.occurred_at.isoformat(),
+                item.local_date.isoformat(),
+                item.time_zone,
+                item.description or "",
+                item.source,
+                json.dumps(movements, ensure_ascii=False, separators=(",", ":")),
+                json.dumps(allocations, ensure_ascii=False, separators=(",", ":")),
+            ]
+        )
+
+    filename = f"fincore-transactions-{datetime.now(timezone.utc):%Y%m%d}.csv"
+    return Response(
+        content="\ufeff" + output.getvalue(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 
