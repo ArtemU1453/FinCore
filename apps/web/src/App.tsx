@@ -465,8 +465,12 @@ export default function App() {
       await clearCache();
       setAuthenticated(false);
       setAccounts([]);
+      setCurrencies([]);
+      setCategories([]);
       setTransactions([]);
       setExchangeRates([]);
+      setBudgets([]);
+      setAnalytics(null);
       setPasskeys([]);
       setPassword("");
     });
