@@ -8,7 +8,17 @@ from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -54,7 +64,6 @@ from app.models.ledger import (
 from app.models.sync import IdempotencyRecord
 from app.services.receipt_storage import (
     MAX_RECEIPT_UPLOAD_BYTES,
-    delete_receipt_file,
     detect_receipt_content_type,
     normalize_original_filename,
     resolve_receipt_file,
@@ -1455,6 +1464,7 @@ def get_receipt_file(receipt_id: UUID, db: Session = Depends(get_db)) -> FileRes
         media_type=attachment.content_type,
         filename=attachment.original_filename,
         content_disposition_type="inline",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -1719,7 +1729,10 @@ def reject_receipt(receipt_id: UUID, db: Session = Depends(get_db)) -> dict[str,
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
     if receipt.status == "confirmed":
-        raise HTTPException(status_code=409, detail="Проведённый чек нельзя отклонить.")
+        raise HTTPException(
+            status_code=409,
+            detail="Проведённый чек нельзя отклонить.",
+        )
     receipt.status = "rejected"
     receipt.version += 1
     db.commit()
