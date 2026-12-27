@@ -125,3 +125,36 @@ class CategoryRead(BaseModel):
     category_type: str
     icon: str | None
     is_active: bool
+
+
+class ExchangeRateOverrideCreate(BaseModel):
+    base_currency: str = Field(min_length=3, max_length=3)
+    rate: Decimal = Field(gt=0, max_digits=24, decimal_places=12)
+    rate_date: date
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("base_currency")
+    @classmethod
+    def normalize_base_currency(cls, value: str) -> str:
+        return value.upper()
+
+
+class ExchangeRateRead(BaseModel):
+    id: UUID
+    base_currency: str
+    quote_currency: str
+    rate: str
+    rate_date: datetime
+    source: str
+    is_manual_override: bool
+    note: str | None
+    created_at: datetime
+
+
+class ExchangeRateSyncResult(BaseModel):
+    provider: str
+    received: int
+    inserted: int
+    updated: int
+    skipped: int
+    latest_rate_date: date | None
