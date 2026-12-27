@@ -379,6 +379,16 @@ export default function App() {
     try {
       await action();
     } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 409 && selectedReceiptId) {
+        try {
+          const refreshed = await refreshReceiptList();
+          const latestReceipt = refreshed.find((receipt) => receipt.id === selectedReceiptId);
+          if (latestReceipt) handleSelectReceipt(latestReceipt);
+          setReviewedReceiptId(null);
+        } catch {
+          // Preserve the original conflict message if the refresh also fails.
+        }
+      }
       setError(reason instanceof Error ? reason.message : "Операция не выполнена.");
     } finally {
       setBusy(false);
@@ -472,6 +482,12 @@ export default function App() {
     });
   }
 
+  function currentReceiptVersion(): number {
+    const current = receipts.find((receipt) => receipt.id === selectedReceiptId);
+    if (!current) throw new Error("Чек не найден в актуальном списке. Обновите список чеков.");
+    return current.version;
+  }
+
   function handleSaveReceiptDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedReceiptId) return;
@@ -491,7 +507,7 @@ export default function App() {
         currency_code: receiptCurrency,
         total_minor: parseAmount(receiptTotal, currency.minor_units),
       };
-      await api.updateReceipt(selectedReceiptId, payload);
+      await api.updateReceipt(selectedReceiptId, payload, currentReceiptVersion());
       setReviewedReceiptId(null);
       await refreshReceiptList();
     });
@@ -515,7 +531,7 @@ export default function App() {
         total_minor: parseAmount(receiptItemTotal, currency.minor_units),
         category_id: receiptItemCategoryId,
       };
-      await api.addReceiptItem(selectedReceiptId, payload);
+      await api.addReceiptItem(selectedReceiptId, payload, currentReceiptVersion());
       setReviewedReceiptId(null);
       await refreshReceiptList();
       setReceiptItemName("");
@@ -533,7 +549,7 @@ export default function App() {
   ) {
     if (!selectedReceiptId) return;
     void runAction(async () => {
-      await api.updateReceiptItem(selectedReceiptId, itemId, payload);
+      await api.updateReceiptItem(selectedReceiptId, itemId, payload, currentReceiptVersion());
       setReviewedReceiptId(null);
       await refreshReceiptList();
     });
@@ -542,7 +558,7 @@ export default function App() {
   function handleDeleteReceiptItem(itemId: string) {
     if (!selectedReceiptId) return;
     void runAction(async () => {
-      await api.deleteReceiptItem(selectedReceiptId, itemId);
+      await api.deleteReceiptItem(selectedReceiptId, itemId, currentReceiptVersion());
       setReviewedReceiptId(null);
       await refreshReceiptList();
     });
@@ -555,7 +571,7 @@ export default function App() {
         throw new Error("Сначала подтвердите, что проверили все данные и товарные позиции чека.");
       }
       if (!receiptAccountId) throw new Error("Выберите счёт для списания.");
-      await api.confirmReceipt(selectedReceiptId, receiptAccountId);
+      await api.confirmReceipt(selectedReceiptId, receiptAccountId, currentReceiptVersion());
       await loadDashboard();
     });
   }
@@ -563,7 +579,7 @@ export default function App() {
   function handleRejectReceipt() {
     if (!selectedReceiptId) return;
     void runAction(async () => {
-      await api.rejectReceipt(selectedReceiptId);
+      await api.rejectReceipt(selectedReceiptId, currentReceiptVersion());
       await refreshReceiptList();
     });
   }
@@ -627,9 +643,9 @@ export default function App() {
     });
   }
 
-  function handleArchiveBudget(budgetId: string) {
+  function handleArchiveBudget(budgetId: string, expectedVersion: number) {
     void runAction(async () => {
-      await api.archiveBudget(budgetId);
+      await api.archiveBudget(budgetId, expectedVersion);
       const nextBudgets = await api.budgets();
       setBudgets(nextBudgets);
       await setCache("budgets", nextBudgets);
@@ -1312,7 +1328,7 @@ export default function App() {
                         <p className="eyebrow">{budget.period_type === "monthly" ? "МЕСЯЧНЫЙ БЮДЖЕТ" : "ПРОИЗВОЛЬНЫЙ ПЕРИОД"}</p>
                         <h3>{budget.name}</h3>
                       </div>
-                      <button className="text-button" onClick={() => handleArchiveBudget(budget.id)} disabled={busy}>В архив</button>
+                      <button className="text-button" onClick={() => handleArchiveBudget(budget.id, budget.version)} disabled={busy}>В архив</button>
                     </div>
                     <p className="muted">{dateLabel(budget.start_date)} — {dateLabel(budget.end_date)} · {budget.currency_code}</p>
                     <div className="budget-summary-values">

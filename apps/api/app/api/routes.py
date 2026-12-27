@@ -609,6 +609,7 @@ def _budget_report(db: Session, budget: Budget) -> dict[str, object]:
     )
     return {
         "id": budget.id,
+        "version": budget.version,
         "name": budget.name,
         "period_type": budget.period_type,
         "start_date": budget.start_date,
@@ -701,10 +702,24 @@ def get_budget(budget_id: UUID, db: Session = Depends(get_db)) -> dict[str, obje
 
 
 @router.delete("/budgets/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
-def archive_budget(budget_id: UUID, db: Session = Depends(get_db)) -> Response:
-    budget = db.get(Budget, budget_id)
+def archive_budget(
+    budget_id: UUID,
+    expected_version: int = Header(alias="If-Match", ge=1),
+    db: Session = Depends(get_db),
+) -> Response:
+    budget = db.scalar(select(Budget).where(Budget.id == budget_id).with_for_update())
     if budget is None:
         raise HTTPException(status_code=404, detail="Бюджет не найден.")
+    if budget.version != expected_version:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Бюджет изменён на другом устройстве (текущая версия {budget.version}, "
+                f"ваша версия {expected_version}). Обновите список и повторите действие."
+            ),
+        )
+    if not budget.is_active:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
     budget.is_active = False
     budget.version += 1
     db.commit()
@@ -1516,6 +1531,7 @@ def _receipt_payload(db: Session, receipt: Receipt) -> dict[str, object]:
     attachment = receipt.attachment or db.get(Attachment, receipt.attachment_id)
     return {
         "id": receipt.id,
+        "version": receipt.version,
         "attachment_id": receipt.attachment_id,
         "original_filename": attachment.original_filename if attachment else "receipt",
         "content_type": attachment.content_type if attachment else "application/octet-stream",
@@ -1538,6 +1554,7 @@ def _receipt_payload(db: Session, receipt: Receipt) -> dict[str, object]:
         "items": [
             {
                 "id": item.id,
+                "version": item.version,
                 "position": item.position,
                 "name": item.name,
                 "quantity": item.quantity,
@@ -1554,12 +1571,31 @@ def _receipt_payload(db: Session, receipt: Receipt) -> dict[str, object]:
     }
 
 
-def _load_receipt(db: Session, receipt_id: UUID) -> Receipt | None:
-    return db.scalar(
+def _load_receipt(
+    db: Session,
+    receipt_id: UUID,
+    *,
+    for_update: bool = False,
+) -> Receipt | None:
+    statement = (
         select(Receipt)
         .options(selectinload(Receipt.attachment), selectinload(Receipt.items))
         .where(Receipt.id == receipt_id)
     )
+    if for_update:
+        statement = statement.with_for_update()
+    return db.scalar(statement)
+
+
+def _require_receipt_version(receipt: Receipt, expected_version: int) -> None:
+    if receipt.version != expected_version:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Чек изменён на другом устройстве (текущая версия {receipt.version}, "
+                f"ваша версия {expected_version}). Обновите данные и повторите действие."
+            ),
+        )
 
 
 def _validate_receipt_item_category(db: Session, category_id: UUID | None) -> None:
@@ -1980,11 +2016,13 @@ def get_receipt_file(receipt_id: UUID, db: Session = Depends(get_db)) -> Respons
 def update_receipt(
     receipt_id: UUID,
     payload: ReceiptUpdate,
+    expected_version: int = Header(alias="If-Match", ge=1),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    receipt = _load_receipt(db, receipt_id)
+    receipt = _load_receipt(db, receipt_id, for_update=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
+    _require_receipt_version(receipt, expected_version)
     if receipt.status in {"confirmed", "rejected"}:
         raise HTTPException(
             status_code=409,
@@ -2024,11 +2062,13 @@ def update_receipt(
 def add_receipt_item(
     receipt_id: UUID,
     payload: ReceiptItemCreate,
+    expected_version: int = Header(alias="If-Match", ge=1),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    receipt = _load_receipt(db, receipt_id)
+    receipt = _load_receipt(db, receipt_id, for_update=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
+    _require_receipt_version(receipt, expected_version)
     if receipt.status in {"confirmed", "rejected"}:
         raise HTTPException(status_code=409, detail="Нельзя изменить закрытый чек.")
     _validate_receipt_item_category(db, payload.category_id)
@@ -2066,11 +2106,13 @@ def update_receipt_item(
     receipt_id: UUID,
     item_id: UUID,
     payload: ReceiptItemUpdate,
+    expected_version: int = Header(alias="If-Match", ge=1),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    receipt = _load_receipt(db, receipt_id)
+    receipt = _load_receipt(db, receipt_id, for_update=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
+    _require_receipt_version(receipt, expected_version)
     if receipt.status in {"confirmed", "rejected"}:
         raise HTTPException(status_code=409, detail="Нельзя изменить закрытый чек.")
     item = next((entry for entry in receipt.items if entry.id == item_id), None)
@@ -2107,11 +2149,13 @@ def update_receipt_item(
 def delete_receipt_item(
     receipt_id: UUID,
     item_id: UUID,
+    expected_version: int = Header(alias="If-Match", ge=1),
     db: Session = Depends(get_db),
 ) -> Response:
-    receipt = _load_receipt(db, receipt_id)
+    receipt = _load_receipt(db, receipt_id, for_update=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
+    _require_receipt_version(receipt, expected_version)
     if receipt.status in {"confirmed", "rejected"}:
         raise HTTPException(status_code=409, detail="Нельзя изменить закрытый чек.")
     item = next((entry for entry in receipt.items if entry.id == item_id), None)
@@ -2128,13 +2172,15 @@ def delete_receipt_item(
 def confirm_receipt(
     receipt_id: UUID,
     payload: ReceiptConfirmCreate,
+    expected_version: int = Header(alias="If-Match", ge=1),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    receipt = _load_receipt(db, receipt_id)
+    receipt = _load_receipt(db, receipt_id, for_update=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
     if receipt.status == "confirmed" and receipt.transaction_id is not None:
         return _receipt_payload(db, receipt)
+    _require_receipt_version(receipt, expected_version)
     if receipt.status == "rejected":
         raise HTTPException(status_code=409, detail="Отклонённый чек нельзя провести.")
     if not payload.reviewed:
@@ -2256,10 +2302,15 @@ def confirm_receipt(
 
 
 @router.post("/receipts/{receipt_id}/reject", response_model=ReceiptRead)
-def reject_receipt(receipt_id: UUID, db: Session = Depends(get_db)) -> dict[str, object]:
-    receipt = _load_receipt(db, receipt_id)
+def reject_receipt(
+    receipt_id: UUID,
+    expected_version: int = Header(alias="If-Match", ge=1),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id, for_update=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
+    _require_receipt_version(receipt, expected_version)
     if receipt.status == "confirmed":
         raise HTTPException(
             status_code=409,
