@@ -755,7 +755,10 @@ def create_exchange(
             status_code=422,
             detail="Валюты счетов совпадают. Используйте обычный перевод.",
         )
-    if payload.source_amount_minor + payload.fee_amount_minor > 9_223_372_036_854_775_807:
+    if (
+        payload.source_amount_minor + payload.fee_amount_minor > 9_223_372_036_854_775_807
+        or payload.target_amount_minor > 9_223_372_036_854_775_807
+    ):
         raise HTTPException(status_code=422, detail="Сумма списания превышает допустимый предел.")
 
     source_currency = db.get(Currency, source.currency_code)
