@@ -298,7 +298,39 @@ async function downloadExport(format: "json" | "csv" | "archive"): Promise<{ blo
   return { blob: await response.blob(), filename };
 }
 
+export type SyncChange = {
+  cursor: number;
+  entity_type: string;
+  entity_id: string;
+  operation: "upsert" | "delete";
+  version: number | null;
+  payload: Record<string, unknown> | null;
+  created_at: string;
+};
+
+export type SyncPullResponse = {
+  device_id: string;
+  changes: SyncChange[];
+  next_cursor: number;
+  server_cursor: number;
+  has_more: boolean;
+};
+
 export const api = {
+  registerSyncDevice: (deviceId: string, deviceName: string) =>
+    request<{ device_id: string; last_cursor: number; server_cursor: number }>("/sync/register", {
+      method: "POST",
+      body: JSON.stringify({ device_id: deviceId, device_name: deviceName }),
+    }),
+  pullSyncChanges: (deviceId: string, cursor: number, limit = 250) =>
+    request<SyncPullResponse>(
+      `/sync/pull?device_id=${encodeURIComponent(deviceId)}&cursor=${cursor}&limit=${limit}`,
+    ),
+  acknowledgeSyncCursor: (deviceId: string, cursor: number) =>
+    request<{ device_id: string; last_cursor: number }>("/sync/ack", {
+      method: "POST",
+      body: JSON.stringify({ device_id: deviceId, cursor }),
+    }),
   downloadExport,
   exchangeRates: (asOf?: string) =>
     request<ExchangeRate[]>(`/exchange-rates${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ""}`),

@@ -37,7 +37,7 @@ type CacheRecord = {
 };
 
 const DATABASE_NAME = "fincore-local";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 let databasePromise: Promise<IDBDatabase> | null = null;
 
 function openDatabase(): Promise<IDBDatabase> {
@@ -51,6 +51,9 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!database.objectStoreNames.contains("pendingTransactions")) {
         database.createObjectStore("pendingTransactions", { keyPath: "idempotencyKey" });
+      }
+      if (!database.objectStoreNames.contains("syncMeta")) {
+        database.createObjectStore("syncMeta", { keyPath: "key" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -135,8 +138,45 @@ export async function clearCache(): Promise<void> {
 
 export async function clearLocalData(): Promise<void> {
   const database = await openDatabase();
-  const transaction = database.transaction(["cache", "pendingTransactions"], "readwrite");
+  const transaction = database.transaction(["cache", "pendingTransactions", "syncMeta"], "readwrite");
   transaction.objectStore("cache").clear();
   transaction.objectStore("pendingTransactions").clear();
+  transaction.objectStore("syncMeta").clear();
   await transactionDone(transaction);
+}
+
+
+async function getSyncMeta<T>(key: string): Promise<T | null> {
+  const database = await openDatabase();
+  const transaction = database.transaction("syncMeta", "readonly");
+  const request = transaction.objectStore("syncMeta").get(key);
+  const record = await new Promise<{ key: string; value: T } | undefined>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result as { key: string; value: T } | undefined);
+    request.onerror = () => reject(request.error);
+  });
+  await transactionDone(transaction);
+  return record?.value ?? null;
+}
+
+async function setSyncMeta<T>(key: string, value: T): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction("syncMeta", "readwrite");
+  transaction.objectStore("syncMeta").put({ key, value });
+  await transactionDone(transaction);
+}
+
+export async function getSyncDeviceId(): Promise<string> {
+  const existing = await getSyncMeta<string>("deviceId");
+  if (existing) return existing;
+  const deviceId = crypto.randomUUID();
+  await setSyncMeta("deviceId", deviceId);
+  return deviceId;
+}
+
+export async function getSyncCursor(): Promise<number> {
+  return (await getSyncMeta<number>("cursor")) ?? 0;
+}
+
+export async function setSyncCursor(cursor: number): Promise<void> {
+  await setSyncMeta("cursor", cursor);
 }

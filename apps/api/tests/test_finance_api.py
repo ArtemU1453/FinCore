@@ -26,6 +26,7 @@ from app.models.ledger import (
     CategoryAllocation,
     Currency,
     ExchangeRate,
+    Receipt,
     ReceiptItemCategoryRule,
 )
 from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
@@ -87,6 +88,75 @@ def create_account(name: str = "Основной счёт") -> str:
     )
     assert response.status_code == 201
     return response.json()["id"]
+
+
+def test_sync_change_feed_supports_multiple_devices_and_versioned_updates() -> None:
+    first_device = "iphone-14-device-sync-0001"
+    second_device = "desktop-browser-sync-0001"
+    for device_id in (first_device, second_device):
+        registered = client.post(
+            "/api/v1/sync/register",
+            json={"device_id": device_id, "device_name": device_id},
+        )
+        assert registered.status_code == 200
+        assert registered.json()["last_cursor"] == 0
+
+    account_id = create_account("Счёт для синхронизации")
+    first_page = client.get(
+        "/api/v1/sync/pull",
+        params={"device_id": first_device, "cursor": 0, "limit": 50},
+    )
+    second_page = client.get(
+        "/api/v1/sync/pull",
+        params={"device_id": second_device, "cursor": 0, "limit": 50},
+    )
+    assert first_page.status_code == 200
+    assert second_page.status_code == 200
+    first_changes = first_page.json()["changes"]
+    assert any(
+        item["entity_type"] == "accounts"
+        and item["entity_id"] == account_id
+        and item["operation"] == "upsert"
+        and item["version"] == 1
+        for item in first_changes
+    )
+    assert [item["cursor"] for item in first_changes] == sorted(
+        item["cursor"] for item in first_changes
+    )
+    assert second_page.json()["changes"] == first_changes
+
+    first_cursor = first_page.json()["next_cursor"]
+    acknowledged = client.post(
+        "/api/v1/sync/ack",
+        json={"device_id": first_device, "cursor": first_cursor},
+    )
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["last_cursor"] == first_cursor
+
+    with TestingSessionLocal() as db:
+        account = db.get(Account, UUID(account_id))
+        assert account is not None
+        account.name = "Счёт после изменения на другом устройстве"
+        db.commit()
+        assert account.version == 2
+
+    updated_page = client.get(
+        "/api/v1/sync/pull",
+        params={"device_id": first_device, "cursor": first_cursor, "limit": 50},
+    )
+    assert updated_page.status_code == 200
+    update = next(
+        item for item in updated_page.json()["changes"]
+        if item["entity_type"] == "accounts" and item["entity_id"] == account_id
+    )
+    assert update["version"] == 2
+    assert update["payload"]["name"] == "Счёт после изменения на другом устройстве"
+
+    invalid_ack = client.post(
+        "/api/v1/sync/ack",
+        json={"device_id": first_device, "cursor": 999_999},
+    )
+    assert invalid_ack.status_code == 409
 
 
 def test_create_account_returns_opening_balance() -> None:
@@ -1091,6 +1161,10 @@ def test_receipt_review_confirms_itemized_expense_once(
         },
     )
     assert updated.status_code == 200
+    with TestingSessionLocal() as db:
+        saved_receipt = db.get(Receipt, UUID(receipt_id))
+        assert saved_receipt is not None
+        assert saved_receipt.version == 2
     first_item = client.post(
         f"/api/v1/receipts/{receipt_id}/items",
         json={

@@ -5,11 +5,14 @@ import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
   enqueueTransaction,
+  getSyncCursor,
+  getSyncDeviceId,
   getCache,
   listPendingTransactions,
   markPendingAttempt,
   removePendingTransaction,
   setCache,
+  setSyncCursor,
   type PendingTransaction,
 } from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
@@ -201,7 +204,8 @@ export default function App() {
     (account) => account.balance_byn_minor === null || account.balance_byn_minor === undefined,
   ).length;
 
-  async function loadDashboard() {
+  async function loadDashboard(): Promise<boolean> {
+    let loadedFromServer = false;
     try {
       const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics, nextReceipts] =
         await Promise.all([
@@ -234,6 +238,7 @@ export default function App() {
         setCache("analytics", nextAnalytics),
         setCache("receipts", nextReceipts),
       ]);
+      loadedFromServer = true;
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
     } catch (reason) {
@@ -253,7 +258,7 @@ export default function App() {
           getCache("analytics"),
           getCache("receipts"),
         ]);
-      if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
+      if (!cachedAccounts || !cachedCurrencies || !cachedCategories || !cachedTransactions) {
         throw reason;
       }
       setAccounts(cachedAccounts);
@@ -268,6 +273,44 @@ export default function App() {
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
     }
     setPendingTransactions(await listPendingTransactions());
+    return loadedFromServer;
+  }
+
+  async function syncRemoteChanges() {
+    if (!navigator.onLine || !authenticated) return;
+    try {
+      const deviceId = await getSyncDeviceId();
+      await api.registerSyncDevice(deviceId, "FinCore Web");
+      let cursor = await getSyncCursor();
+      let nextCursor = cursor;
+      let receivedChanges = false;
+      let pages = 0;
+      let hasMore = true;
+      while (hasMore && pages < 20) {
+        const page = await api.pullSyncChanges(deviceId, nextCursor, 250);
+        receivedChanges = receivedChanges || page.changes.length > 0;
+        nextCursor = page.next_cursor;
+        hasMore = page.has_more;
+        pages += 1;
+        if (hasMore && nextCursor === cursor) {
+          throw new Error("Сервер синхронизации вернул повторяющийся курсор.");
+        }
+        cursor = nextCursor;
+      }
+      if (receivedChanges) {
+        const refreshed = await loadDashboard();
+        if (!refreshed) return;
+      }
+      await setSyncCursor(nextCursor);
+      await api.acknowledgeSyncCursor(deviceId, nextCursor);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        setAuthenticated(false);
+        await clearCache();
+        return;
+      }
+      setError(reason instanceof Error ? reason.message : "Не удалось получить изменения с сервера.");
+    }
   }
 
   async function syncPendingQueue(force = false) {
@@ -297,6 +340,7 @@ export default function App() {
     }
     setPendingTransactions(await listPendingTransactions());
     if (hasSynced) await loadDashboard();
+    await syncRemoteChanges();
   }
   useEffect(() => {
     let active = true;

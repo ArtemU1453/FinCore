@@ -435,3 +435,14 @@ class ReceiptRead(BaseModel):
     transaction_id: UUID | None
     created_at: datetime
     items: list[ReceiptItemRead]
+
+
+
+class SyncRegisterCreate(BaseModel):
+    device_id: str = Field(min_length=8, max_length=64)
+    device_name: str | None = Field(default=None, max_length=120)
+
+
+class SyncAckCreate(BaseModel):
+    device_id: str = Field(min_length=8, max_length=64)
+    cursor: int = Field(ge=0)
