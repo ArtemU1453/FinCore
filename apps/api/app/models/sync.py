@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from uuid import UUID
 
 from sqlalchemy import DateTime, ForeignKey, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
@@ -11,7 +12,7 @@ class IdempotencyRecord(Base):
 
     idempotency_key: Mapped[str] = mapped_column(String(128), primary_key=True)
     request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    transaction_id: Mapped[Uuid] = mapped_column(
+    transaction_id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("transactions.id", ondelete="RESTRICT"),
         nullable=False,
