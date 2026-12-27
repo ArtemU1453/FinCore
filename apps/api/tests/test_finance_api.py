@@ -16,7 +16,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.deps import get_db
 from app.db.base import Base
 from app.main import app
-from app.models.ledger import Category, CategoryAllocation, Currency, ExchangeRate
+from app.models.ledger import Account, Category, CategoryAllocation, Currency, ExchangeRate
 from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
 
 engine = create_engine(
