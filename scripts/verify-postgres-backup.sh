@@ -19,7 +19,11 @@ if [[ -f "$BACKUP_FILE.sha256" ]]; then
 fi
 
 temporary_dump="$(mktemp)"
-trap 'rm -f "$temporary_dump"' EXIT
+temporary_files_archive=""
+cleanup() {
+  rm -f "$temporary_dump" "${temporary_files_archive:-}"
+}
+trap cleanup EXIT
 
 age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" "$BACKUP_FILE" > "$temporary_dump"
 pg_restore --list "$temporary_dump" >/dev/null
@@ -30,8 +34,11 @@ if [[ -f "$files_backup_file" ]]; then
     (cd "$(dirname "$files_backup_file")" && sha256sum -c "$(basename "$files_backup_file").sha256")
   fi
   temporary_files_archive="$(mktemp)"
-  trap 'rm -f "$temporary_dump" "$temporary_files_archive"' EXIT
   age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" "$files_backup_file" > "$temporary_files_archive"
+  if tar -tzf "$temporary_files_archive" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+    echo "Unsafe path detected in receipt attachment archive." >&2
+    exit 2
+  fi
   tar -tzf "$temporary_files_archive" >/dev/null
   echo "Receipt attachment archive is decryptable and readable."
 else
