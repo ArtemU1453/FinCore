@@ -18,9 +18,9 @@ from app.api.deps import get_db
 from app.api.schemas import (
     AccountCreate,
     AccountRead,
+    AnalyticsRead,
     BudgetCreate,
     BudgetRead,
-    AnalyticsRead,
     CategoryCreate,
     CategoryRead,
     ExchangeCreate,
@@ -263,7 +263,10 @@ def get_analytics(
     effective_from = from_date or date(today.year, 1, 1)
     effective_to = to_date or today
     if effective_from > effective_to:
-        raise HTTPException(status_code=422, detail="Начало периода не может быть позже его окончания.")
+        raise HTTPException(
+            status_code=422,
+            detail="Начало периода не может быть позже его окончания.",
+        )
 
     target_code = currency_code.upper()
     target_currency = db.get(Currency, target_code)
