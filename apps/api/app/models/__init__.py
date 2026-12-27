@@ -5,6 +5,8 @@ from app.models.auth import (
     WebAuthnChallenge,
 )
 from app.models.ledger import (
+    Budget,
+    BudgetLimit,
     Account,
     AccountMovement,
     Category,
@@ -25,6 +27,8 @@ __all__ = [
     "Category",
     "CategoryAllocation",
     "Currency",
+    "Budget",
+    "BudgetLimit",
     "ExchangeRate",
     "Transaction",
     "IdempotencyRecord",
