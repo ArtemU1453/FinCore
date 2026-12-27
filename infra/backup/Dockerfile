@@ -4,7 +4,7 @@ RUN apk add --no-cache age bash coreutils python3 py3-pip \
     && python3 -m venv /opt/backup-venv \
     && /opt/backup-venv/bin/pip install --no-cache-dir "boto3>=1.36,<2.0"
 
-ENV PATH="/opt/backup-venv/bin:\${PATH}"
+ENV PATH="/opt/backup-venv/bin:${PATH}"
 
 COPY scripts/backup-postgres.sh /usr/local/bin/backup-postgres
 COPY scripts/verify-postgres-backup.sh /usr/local/bin/verify-postgres-backup
