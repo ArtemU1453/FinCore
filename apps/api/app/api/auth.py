@@ -89,6 +89,12 @@ def setup_owner(
     response: Response,
     db: Session = Depends(get_db),
 ) -> dict[str, bool]:
+    if os.getenv("FINCORE_ALLOW_SETUP", "false").lower() != "true":
+        raise HTTPException(
+            status_code=403,
+            detail="Первичная настройка отключена. Включите её только в закрытой среде.",
+        )
+
     existing_user = db.scalar(select(AuthUser.id).limit(1))
     if existing_user is not None:
         raise HTTPException(status_code=409, detail="Первичная настройка уже выполнена.")
