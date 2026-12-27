@@ -8,4 +8,6 @@ COPY crontab /etc/crontabs/root
 
 RUN chmod 0755 /usr/local/bin/fincore-backup /usr/local/bin/fincore-restore
 
+USER root
+
 CMD ["crond", "-f", "-l", "2"]
