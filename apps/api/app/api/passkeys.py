@@ -161,23 +161,13 @@ def registration_options(
         ],
     )
     options_json = json.loads(options_to_json(options))
-    _new_challenge(
+    challenge = _new_challenge(
         db,
         options_json["challenge"],
         "registration",
         auth_session.id,
     )
-    db.commit()
-    return {"challenge_id": str(db.scalar(
-        select(WebAuthnChallenge.id)
-        .where(
-            WebAuthnChallenge.challenge == options_json["challenge"],
-            WebAuthnChallenge.purpose == "registration",
-            WebAuthnChallenge.auth_session_id == auth_session.id,
-        )
-        .order_by(WebAuthnChallenge.created_at.desc())
-        .limit(1)
-    )), "options": options_json}
+    return {"challenge_id": str(challenge.id), "options": options_json}
 
 
 @router.post("/registration/verify", status_code=status.HTTP_201_CREATED)
@@ -210,7 +200,10 @@ def verify_registration(
     ) is not None:
         raise HTTPException(status_code=409, detail="Этот Passkey уже зарегистрирован.")
 
-    transports = payload.credential.get("response", {}).get("transports", [])
+    response_data = payload.credential.get("response")
+    if not isinstance(response_data, dict):
+        raise HTTPException(status_code=400, detail="Некорректный ответ Passkey.")
+    transports = response_data.get("transports", [])
     db.add(
         PasskeyCredential(
             credential_id=credential_id,
