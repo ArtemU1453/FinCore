@@ -7,6 +7,8 @@ from app.models.auth import (
 from app.models.ledger import (
     Account,
     AccountMovement,
+    Budget,
+    BudgetLimit,
     Category,
     CategoryAllocation,
     Currency,
@@ -16,16 +18,18 @@ from app.models.ledger import (
 from app.models.sync import IdempotencyRecord
 
 __all__ = [
-    "AuthSession",
-    "AuthUser",
-    "PasskeyCredential",
-    "WebAuthnChallenge",
     "Account",
     "AccountMovement",
+    "AuthSession",
+    "AuthUser",
+    "Budget",
+    "BudgetLimit",
     "Category",
     "CategoryAllocation",
     "Currency",
     "ExchangeRate",
-    "Transaction",
     "IdempotencyRecord",
+    "PasskeyCredential",
+    "Transaction",
+    "WebAuthnChallenge",
 ]

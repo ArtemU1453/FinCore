@@ -14,6 +14,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -191,3 +192,58 @@ class ExchangeRate(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+
+
+
+class Budget(Base):
+    __tablename__ = "budgets"
+    __table_args__ = (
+        CheckConstraint(
+            "period_type IN ('monthly', 'custom')",
+            name="ck_budget_period_type",
+        ),
+        CheckConstraint("start_date <= end_date", name="ck_budget_date_range"),
+        CheckConstraint(
+            "total_limit_minor IS NULL OR total_limit_minor > 0",
+            name="ck_budget_total_limit_positive",
+        ),
+        Index("ix_budgets_period", "start_date", "end_date"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    period_type: Mapped[str] = mapped_column(String(12), nullable=False)
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    currency_code: Mapped[str] = mapped_column(ForeignKey("currencies.code"), nullable=False)
+    total_limit_minor: Mapped[int | None] = mapped_column(BigInteger)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
+
+    limits: Mapped[list["BudgetLimit"]] = relationship(
+        back_populates="budget",
+        cascade="all, delete-orphan",
+        order_by="BudgetLimit.id",
+    )
+
+
+class BudgetLimit(Base):
+    __tablename__ = "budget_limits"
+    __table_args__ = (
+        UniqueConstraint("budget_id", "category_id", name="uq_budget_limit_category"),
+        CheckConstraint("limit_minor > 0", name="ck_budget_limit_positive"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    budget_id: Mapped[UUID] = mapped_column(
+        ForeignKey("budgets.id", ondelete="CASCADE"), nullable=False
+    )
+    category_id: Mapped[UUID] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False
+    )
+    limit_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    budget: Mapped["Budget"] = relationship(back_populates="limits")
