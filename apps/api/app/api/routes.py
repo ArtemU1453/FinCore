@@ -46,6 +46,8 @@ from app.api.schemas import (
     ReceiptItemUpdate,
     ReceiptRead,
     ReceiptUpdate,
+    SyncAckCreate,
+    SyncRegisterCreate,
     TransactionCreate,
     TransactionRead,
 )
@@ -64,7 +66,7 @@ from app.models.ledger import (
     ReceiptItem,
     Transaction,
 )
-from app.models.sync import IdempotencyRecord
+from app.models.sync import IdempotencyRecord, SyncChange, SyncClient
 from app.services.exchange_rates import (
     NBRBRateProviderError,
     get_effective_rate,
@@ -93,6 +95,96 @@ router = APIRouter(
     tags=["finance"],
     dependencies=[Depends(require_auth)],
 )
+
+
+@router.post("/sync/register")
+def register_sync_client(
+    payload: SyncRegisterCreate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    now = datetime.now(timezone.utc)
+    client = db.get(SyncClient, payload.device_id)
+    if client is None:
+        client = SyncClient(
+            device_id=payload.device_id,
+            device_name=payload.device_name,
+            last_cursor=0,
+            created_at=now,
+            last_seen_at=now,
+        )
+        db.add(client)
+    else:
+        client.device_name = payload.device_name or client.device_name
+        client.last_seen_at = now
+    db.commit()
+    server_cursor = int(db.scalar(select(func.coalesce(func.max(SyncChange.cursor), 0))) or 0)
+    return {
+        "device_id": client.device_id,
+        "last_cursor": client.last_cursor,
+        "server_cursor": server_cursor,
+    }
+
+
+@router.get("/sync/pull")
+def pull_sync_changes(
+    device_id: str = Query(min_length=8, max_length=64),
+    cursor: int = Query(default=0, ge=0),
+    limit: int = Query(default=250, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    client = db.get(SyncClient, device_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail="Устройство не зарегистрировано для синхронизации.")
+    now = datetime.now(timezone.utc)
+    client.last_seen_at = now
+    rows = db.scalars(
+        select(SyncChange)
+        .where(SyncChange.cursor > cursor)
+        .order_by(SyncChange.cursor)
+        .limit(limit + 1)
+    ).all()
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    server_cursor = int(db.scalar(select(func.coalesce(func.max(SyncChange.cursor), 0))) or 0)
+    next_cursor = page[-1].cursor if page else cursor
+    db.commit()
+    return {
+        "device_id": device_id,
+        "changes": [
+            {
+                "cursor": item.cursor,
+                "entity_type": item.entity_type,
+                "entity_id": item.entity_id,
+                "operation": item.operation,
+                "version": item.version,
+                "payload": item.payload,
+                "created_at": item.created_at,
+            }
+            for item in page
+        ],
+        "next_cursor": next_cursor,
+        "server_cursor": server_cursor,
+        "has_more": has_more,
+    }
+
+
+@router.post("/sync/ack")
+def acknowledge_sync_cursor(
+    payload: SyncAckCreate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    client = db.get(SyncClient, payload.device_id)
+    if client is None:
+        raise HTTPException(status_code=404, detail="Устройство не зарегистрировано для синхронизации.")
+    server_cursor = int(db.scalar(select(func.coalesce(func.max(SyncChange.cursor), 0))) or 0)
+    if payload.cursor > server_cursor:
+        raise HTTPException(status_code=409, detail="Курсор синхронизации находится впереди сервера.")
+    if payload.cursor < client.last_cursor:
+        raise HTTPException(status_code=409, detail="Нельзя уменьшить подтверждённый курсор синхронизации.")
+    client.last_cursor = payload.cursor
+    client.last_seen_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"device_id": client.device_id, "last_cursor": client.last_cursor}
 
 
 def _account_reporting_values(
