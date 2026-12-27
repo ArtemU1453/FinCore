@@ -254,43 +254,39 @@ Seed: BYN (symbol_key `byn`, minor_units 2), EUR, USD, RUB и другие ра�
 ### 5.10. `attachments`
 
 - `id UUID PRIMARY KEY`
-- `storage_key TEXT NOT NULL`
-- `file_name TEXT`, `mime_type TEXT`, `size_bytes BIGINT`
-- `sha256 TEXT NOT NULL`
-- `upload_status TEXT`: pending, uploaded, failed.
+- `original_filename VARCHAR(255)`
+- `content_type VARCHAR(100)`
+- `size_bytes BIGINT`
+- `sha256 VARCHAR(64) UNIQUE`
+- `storage_key VARCHAR(80) UNIQUE`
 - `created_at TIMESTAMPTZ`
 
-Хранить бинарные документы в объектном хранилище, а не в PostgreSQL. В БД — метаданные и защищённый storage key.
+Бинарные файлы хранятся вне PostgreSQL в приватном файловом каталоге, путь к которому задаёт `FINCORE_STORAGE_PATH`. Имена файлов на диске генерируются сервером; оригинальное имя используется только как метаданные. Принимаются PDF, JPEG, PNG, WebP и HEIC до 15 МБ. Файлы не публикуются как статические ресурсы, выдаются только через авторизованный endpoint. На POSIX права файла ограничиваются владельцем (0600), каталога — владельцем (0700).
 
 ### 5.11. `receipts`
 
 - `id UUID PRIMARY KEY`
-- `attachment_id UUID REFERENCES attachments(id)`
-- `transaction_id UUID NULL REFERENCES transactions(id)`
-- `merchant TEXT`, `receipt_date TIMESTAMPTZ`
-- `currency_code CHAR(3)`
-- `subtotal_minor BIGINT`, `discount_minor BIGINT`, `tax_minor BIGINT`, `total_minor BIGINT`
-- `status TEXT`: uploaded, processing, review_required, confirmed, posted, failed.
-- `recognition_data JSONB`
-- timestamps
+- `attachment_id UUID UNIQUE REFERENCES attachments(id)`
+- `transaction_id UUID UNIQUE NULL REFERENCES transactions(id)`
+- `merchant_name VARCHAR(160) NULL`
+- `purchased_at TIMESTAMPTZ NULL`, `local_date DATE NULL`, `time_zone VARCHAR(64) NULL`
+- `currency_code CHAR(3) NULL`, `total_minor BIGINT NULL`
+- `status TEXT`: uploaded, needs_review, confirmed, rejected.
+- `ocr_status TEXT`: not_started, pending, completed, failed, unavailable.
+- `ocr_provider VARCHAR(64) NULL`, `ocr_text TEXT NULL`, `ocr_error TEXT NULL`
+- timestamps, `version BIGINT`
 
 ### 5.12. `receipt_items`
 
-- `id UUID PRIMARY KEY`
-- `receipt_id UUID REFERENCES receipts(id)`
-- `name TEXT NOT NULL`
-- `quantity NUMERIC(18,6)`
-- `unit TEXT`
-- `unit_price_minor BIGINT`
-- `gross_total_minor BIGINT`
-- `discount_minor BIGINT DEFAULT 0`
-- `final_total_minor BIGINT NOT NULL`
+- `id UUID PRIMARY KEY`, `receipt_id UUID REFERENCES receipts(id)`
+- `position SMALLINT`, `name VARCHAR(240)`
+- `quantity NUMERIC(12,3)`, `unit VARCHAR(32) NULL`
+- `unit_price_minor BIGINT NULL`, `discount_minor BIGINT DEFAULT 0`
+- `total_minor BIGINT NULL` (итог позиции после скидки)
 - `category_id UUID NULL REFERENCES categories(id)`
-- `confidence NUMERIC(5,4)`
-- `review_status TEXT`: suggested, approved, corrected, uncertain.
-- timestamps
+- `confidence NUMERIC(5,4) NULL`
 
-Скидка на весь чек распределяется по позициям детерминированным методом (пропорционально стоимости с контролем округления). Итог позиций и корректировок должен сходиться с итогом чека. Распознанный чек не создаёт проведённый расход до подтверждения владельцем.
+Сейчас реализованы загрузка оригинала, ручное заполнение и проверка товарных позиций. Перед проведением обязательно должны быть заполнены дата, валюта, итог, сумма каждой позиции и расходная категория; сумма позиций должна точно совпадать с итогом чека. Подтверждение создаёт одну расходную операцию, одно движение по выбранному счёту и категорийные распределения по позициям. Повторное подтверждение не создаёт дубль. OCR/AI-провайдер и автоматическая классификация пока не подключены; распознанные данные в будущем должны оставаться черновиком до подтверждения владельцем.
 
 ### 5.13. `classification_rules`
 
@@ -304,20 +300,13 @@ Seed: BYN (symbol_key `byn`, minor_units 2), EUR, USD, RUB и другие ра�
 
 AI предлагает категорию и confidence. Правила пользователя применяются с приоритетом; низкая уверенность отправляет позицию на ручную проверку.
 
-### 5.14. `budgets`
+### 5.14. `budgets` и `budget_limits`
 
-- `id UUID PRIMARY KEY`
-- `name TEXT NOT NULL`
-- `category_id UUID NULL REFERENCES categories(id)` — null означает общий бюджет.
-- `amount_minor BIGINT NOT NULL CHECK (amount_minor >= 0)`
-- `currency_code CHAR(3)`
-- `period_type TEXT CHECK (period_type IN ('monthly','custom'))`
-- `start_date DATE NOT NULL`, `end_date DATE NULL`
-- `rollover_enabled BOOLEAN DEFAULT FALSE`
-- `is_active BOOLEAN`
-- timestamps, `version BIGINT`
+`budgets` хранит один конкретный период: `id`, `name`, `period_type` (monthly/custom), `start_date`, `end_date`, `currency_code`, `total_limit_minor NULL`, `is_active`, `created_at`, `version`.
 
-Месячный бюджет повторяется по календарным месяцам. Произвольный бюджет задаёт конкретный интервал. В расходы бюджета включаются проведённые операции и подтверждённые возвраты с соответствующим знаком. Для мультивалютных расходов сумма переводится в валюту бюджета по зафиксированному курсу на дату операции.
+`budget_limits` хранит категорийные ограничения: `id`, `budget_id`, `category_id`, `limit_minor`, уникальная пара (budget, category). Сумма категорийных лимитов не может превышать общий лимит, если он задан. Месячный бюджет охватывает полный календарный месяц; для нового месяца создаётся отдельный бюджет. Автоматическое повторение/перенос остатка пока не реализовано.
+
+Фактические расходы суммируются по проведённым расходным распределениям и пересчитываются в валюту бюджета по историческому курсу на дату операции. Отсутствующий курс отмечается как неполнота расчёта, а не как нулевой расход.ых расходов сумма переводится в валюту бюджета по зафиксированному курсу на дату операции.
 
 ### 5.15. Синхронизация и аудит
 
