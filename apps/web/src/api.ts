@@ -24,9 +24,9 @@ export type Account = {
   currency_code: string;
   opening_balance_minor: number;
   balance_minor: number;
-  balance_byn_minor: number | null;
-  balance_byn_rate_date: string | null;
-  balance_byn_is_manual_override: boolean | null;
+  balance_byn_minor?: number | null;
+  balance_byn_rate_date?: string | null;
+  balance_byn_is_manual_override?: boolean | null;
   opening_date: string;
   is_active: boolean;
   notes: string | null;
