@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload, type Budget } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -16,6 +16,12 @@ import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./pa
 
 type View = "overview" | "transactions" | "budgets" | "settings";
 type TransactionType = "income" | "expense" | "transfer" | "exchange";
+
+function monthBounds(value: string): { start: string; end: string } {
+  const [year, month] = value.split("-").map(Number);
+  const lastDay = new Date(year, month, 0).getDate();
+  return { start: `${year}-${String(month).padStart(2, "0")}-01`, end: `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}` };
+}
 
 type BudgetLineDraft = { categoryId: string; amount: string };
 
@@ -110,7 +116,7 @@ export default function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);\n  const [budgets, setBudgets] = useState<Budget[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [showBudgetForm, setShowBudgetForm] = useState(false);
@@ -155,7 +161,7 @@ export default function App() {
 
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [categoryName, setCategoryName] = useState("");
-  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");
+  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");\n\n  const [showBudgetForm, setShowBudgetForm] = useState(false);\n  const [budgetName, setBudgetName] = useState("Бюджет на месяц");\n  const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");\n  const [budgetMonth, setBudgetMonth] = useState(() => dateInTimeZone("Europe/Minsk").slice(0, 7));\n  const [budgetStart, setBudgetStart] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetEnd, setBudgetEnd] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetCurrency, setBudgetCurrency] = useState("BYN");\n  const [budgetTotal, setBudgetTotal] = useState("");\n  const [budgetCategoryId, setBudgetCategoryId] = useState("");\n  const [budgetCategoryLimit, setBudgetCategoryLimit] = useState("");
 
   const passkeySupported = useMemo(() => supportsPasskeys(), []);
 
@@ -223,7 +229,7 @@ export default function App() {
       setCurrencies(cachedCurrencies);
       setCategories(cachedCategories);
       setTransactions(cachedTransactions);
-      setExchangeRates(cachedExchangeRates ?? []);
+      setExchangeRates(cachedExchangeRates ?? []);\n      setBudgets([]);
       setBudgets(cachedBudgets ?? []);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
@@ -459,7 +465,7 @@ export default function App() {
     });
   }
 
-  function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
+  function handleCreateBudget(event: FormEvent<HTMLFormElement>) {\n    event.preventDefault();\n    void runAction(async () => {\n      if (!navigator.onLine) throw new Error("Создание бюджета требует подключения к серверу.");\n      const bounds = budgetPeriodType === "monthly" ? monthBounds(budgetMonth) : { start: budgetStart, end: budgetEnd };\n      if (!bounds.start || !bounds.end || bounds.end < bounds.start) throw new Error("Проверьте даты бюджета.");\n      const currency = currencyFor(budgetCurrency);\n      if (!currency) throw new Error("Выберите валюту бюджета.");\n      const total = budgetTotal.trim() ? parseAmount(budgetTotal, currency.minor_units) : undefined;\n      if (total === undefined && !budgetCategoryLimit.trim()) throw new Error("Укажите общий лимит или лимит категории.");\n      const limits = budgetCategoryLimit.trim() ? [{ category_id: budgetCategoryId, limit_minor: parseAmount(budgetCategoryLimit, currency.minor_units) }] : [];\n      if (limits.length && !budgetCategoryId) throw new Error("Выберите категорию для лимита.");\n      if (total !== undefined && limits.reduce((sum, item) => sum + item.limit_minor, 0) > total) throw new Error("Лимит категории не может превышать общий бюджет.");\n      await api.createBudget({ name: budgetName, period_type: budgetPeriodType, start_date: bounds.start, end_date: bounds.end, currency_code: budgetCurrency, total_limit_minor: total, limits });\n      setBudgets(await api.budgets());\n      setShowBudgetForm(false);\n      setBudgetTotal("");\n      setBudgetCategoryLimit("");\n    });\n  }\n\n  function handleArchiveBudget(budgetId: string) {\n    void runAction(async () => {\n      if (!navigator.onLine) throw new Error("Архивация бюджета требует подключения к серверу.");\n      await api.archiveBudget(budgetId);\n      setBudgets(await api.budgets());\n    });\n  }\n\n  function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runAction(async () => {
       const currency = currencyFor(accountCurrency);
@@ -701,7 +707,7 @@ export default function App() {
         <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
-        <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
+        <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>\n        <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
 
       {error && <div className="inline-error" role="alert">{error}</div>}
@@ -1105,6 +1111,100 @@ export default function App() {
               })
             )}
           </section>
+        </>
+      )}
+
+
+      {view === "budgets" && (
+        <>
+          <div className="page-title-row">
+            <div><p className="eyebrow">ПЛАНИРОВАНИЕ РАСХОДОВ</p><h2 className="page-title">Бюджеты</h2></div>
+            <button className="primary-button" onClick={() => setShowBudgetForm((value) => !value)}>＋ Создать</button>
+          </div>
+          {showBudgetForm && (
+            <section className="surface-card form-card">
+              <div className="section-heading">
+                <div><p className="eyebrow">НОВЫЙ ПЛАН</p><h3>Лимит расходов</h3></div>
+                <button className="text-button" onClick={() => setShowBudgetForm(false)}>Закрыть</button>
+              </div>
+              <form className="form-grid" onSubmit={handleCreateBudget}>
+                <label className="wide-field">Название
+                  <input value={budgetName} onChange={(event) => setBudgetName(event.target.value)} maxLength={120} required />
+                </label>
+                <label>Период
+                  <select value={budgetPeriodType} onChange={(event) => setBudgetPeriodType(event.target.value as "monthly" | "custom")}>
+                    <option value="monthly">Календарный месяц</option>
+                    <option value="custom">Произвольные даты</option>
+                  </select>
+                </label>
+                <label>Валюта лимита
+                  <select value={budgetCurrency} onChange={(event) => setBudgetCurrency(event.target.value)}>
+                    {currencies.map((item) => <option key={item.code} value={item.code}>{item.code} · {item.name}</option>)}
+                  </select>
+                </label>
+                {budgetPeriodType === "monthly" ? (
+                  <label className="wide-field">Месяц
+                    <input type="month" value={budgetMonth} onChange={(event) => setBudgetMonth(event.target.value)} required />
+                  </label>
+                ) : (
+                  <>
+                    <label>Начало периода
+                      <input type="date" value={budgetStart} onChange={(event) => setBudgetStart(event.target.value)} required />
+                    </label>
+                    <label>Конец периода
+                      <input type="date" value={budgetEnd} onChange={(event) => setBudgetEnd(event.target.value)} required />
+                    </label>
+                  </>
+                )}
+                <label className="wide-field">Общий лимит
+                  <input inputMode="decimal" value={budgetTotal} onChange={(event) => setBudgetTotal(event.target.value)} placeholder="Например, 2500,00" />
+                </label>
+                <label>Категория (необязательно)
+                  <select value={budgetCategoryId} onChange={(event) => setBudgetCategoryId(event.target.value)}>
+                    <option value="">Без отдельного лимита</option>
+                    {categories.filter((item) => item.category_type === "expense").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+                <label>Лимит категории
+                  <input inputMode="decimal" value={budgetCategoryLimit} onChange={(event) => setBudgetCategoryLimit(event.target.value)} placeholder="Необязательно" />
+                </label>
+                <p className="form-hint wide-field">Расходы в других валютах пересчитываются по историческому курсу на дату каждой операции. Если курса нет, отчёт пометит расчёт как неполный.</p>
+                <button className="primary-button wide-field" type="submit" disabled={busy || !isOnline}>Сохранить бюджет</button>
+              </form>
+            </section>
+          )}
+          {budgets.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-icon">◷</div>
+              <strong>Бюджетов пока нет</strong>
+              <p>Создайте месячный или произвольный лимит и отслеживайте расходы по категориям.</p>
+              <button className="primary-button" onClick={() => setShowBudgetForm(true)}>Создать первый бюджет</button>
+            </div>
+          ) : (
+            <div className="budget-list">
+              {budgets.map((budget) => {
+                const percent = budget.usage_percent === null ? 0 : Number(budget.usage_percent);
+                const currency = currencyFor(budget.currency_code);
+                return (
+                  <section className="surface-card budget-card" key={budget.id}>
+                    <div className="section-heading">
+                      <div><p className="eyebrow">{budget.period_type === "monthly" ? "МЕСЯЧНЫЙ БЮДЖЕТ" : "ПРОИЗВОЛЬНЫЙ ПЕРИОД"}</p><h3>{budget.name}</h3></div>
+                      <button className="text-button danger-text" onClick={() => handleArchiveBudget(budget.id)} disabled={busy || !isOnline}>В архив</button>
+                    </div>
+                    <p className="muted">{dateLabel(budget.start_date)} – {dateLabel(budget.end_date)} · {budget.currency_code}</p>
+                    <div className="budget-total-row">
+                      <strong><CurrencyAmount amountMinor={budget.total_spent_minor} currency={budget.currency_code} minorUnits={currency?.minor_units ?? 2} /></strong>
+                      <span>{budget.total_limit_minor === null ? "Без общего лимита" : <>из <CurrencyAmount amountMinor={budget.total_limit_minor} currency={budget.currency_code} minorUnits={currency?.minor_units ?? 2} /></>}</span>
+                    </div>
+                    {budget.total_limit_minor !== null && <div className="budget-track" role="progressbar" aria-valuenow={Math.min(100, percent)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${Math.min(100, Math.max(0, percent))}%` }} /></div>}
+                    {budget.total_remaining_minor !== null && <p className={budget.total_remaining_minor < 0 ? "budget-over" : "muted"}>{budget.total_remaining_minor < 0 ? "Превышение: " : "Осталось: "}<CurrencyAmount amountMinor={Math.abs(budget.total_remaining_minor)} currency={budget.currency_code} minorUnits={currency?.minor_units ?? 2} /></p>}
+                    {!budget.is_complete && <p className="notice">Не удалось пересчитать {budget.unconverted_allocations} расходных операций: для их валют нет исторического курса. Итог неполный.</p>}
+                    {budget.limits.length > 0 && <div className="budget-category-list">{budget.limits.map((line) => <div className="budget-category-row" key={line.category_id}><div><strong>{line.category_name}</strong><span>{line.usage_percent}% · <CurrencyAmount amountMinor={line.spent_minor} currency={budget.currency_code} minorUnits={currency?.minor_units ?? 2} /> из <CurrencyAmount amountMinor={line.limit_minor} currency={budget.currency_code} minorUnits={currency?.minor_units ?? 2} /></span></div><div className="budget-track"><span style={{ width: `${Math.min(100, Math.max(0, Number(line.usage_percent)))}%` }} /></div></div>)}</div>}
+                  </section>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
 
