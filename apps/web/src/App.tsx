@@ -718,6 +718,7 @@ export default function App() {
         <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
+        <button className={view === "analytics" ? "nav-item active" : "nav-item"} onClick={() => setView("analytics")}>Аналитика</button>
         <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
 
@@ -1126,6 +1127,112 @@ export default function App() {
         </>
       )}
 
+
+      {view === "analytics" && (
+        <>
+          <div className="page-title-row">
+            <div><p className="eyebrow">ДВИЖЕНИЕ ДЕНЕГ</p><h2 className="page-title">Аналитика</h2></div>
+          </div>
+          <section className="surface-card analytics-filters">
+            <label>С даты
+              <input type="date" value={analyticsFrom} onChange={(event) => setAnalyticsFrom(event.target.value)} />
+            </label>
+            <label>По дату
+              <input type="date" value={analyticsTo} onChange={(event) => setAnalyticsTo(event.target.value)} />
+            </label>
+            <label>Валюта отчёта
+              <select value={analyticsCurrency} onChange={(event) => setAnalyticsCurrency(event.target.value)}>
+                {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
+              </select>
+            </label>
+            <button className="primary-button" onClick={handleRefreshAnalytics} disabled={busy || !isOnline}>Обновить</button>
+          </section>
+
+          {analytics ? (
+            <>
+              <section className="analytics-summary-grid">
+                <article className="surface-card analytics-summary-card">
+                  <span>Доходы</span>
+                  <strong className="analytics-income"><CurrencyAmount amountMinor={analytics.income_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                </article>
+                <article className="surface-card analytics-summary-card">
+                  <span>Расходы</span>
+                  <strong className="analytics-expense"><CurrencyAmount amountMinor={analytics.expense_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                </article>
+                <article className="surface-card analytics-summary-card">
+                  <span>Чистый поток</span>
+                  <strong className={analytics.net_minor < 0 ? "budget-over-limit" : "analytics-income"}><CurrencyAmount amountMinor={analytics.net_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                </article>
+                <article className="surface-card analytics-summary-card">
+                  <span>Доля сбережений</span>
+                  <strong>{analytics.savings_rate_percent === null ? "—" : `${analytics.savings_rate_percent}%`}</strong>
+                </article>
+              </section>
+
+              {!analytics.is_complete && (
+                <p className="budget-warning analytics-warning" role="status">
+                  {analytics.unconverted_allocations} записей не удалось пересчитать по историческому курсу. Суммы в отчёте неполные.
+                </p>
+              )}
+
+              <section className="surface-card analytics-section">
+                <div className="section-heading">
+                  <div><p className="eyebrow">ПО МЕСЯЦАМ</p><h3>Доходы и расходы</h3></div>
+                  <div className="analytics-legend"><span><i className="legend-income" /> Доходы</span><span><i className="legend-expense" /> Расходы</span></div>
+                </div>
+                {analytics.monthly.map((point) => {
+                  const max = Math.max(1, ...analytics.monthly.flatMap((item) => [item.income_minor, item.expense_minor]));
+                  return (
+                    <div className="analytics-month-row" key={point.period}>
+                      <strong>{point.period}</strong>
+                      <div className="analytics-month-bars">
+                        <div className="analytics-bar-track"><span className="analytics-bar-income" style={{ width: `${point.income_minor / max * 100}%` }} /></div>
+                        <div className="analytics-bar-track"><span className="analytics-bar-expense" style={{ width: `${point.expense_minor / max * 100}%` }} /></div>
+                      </div>
+                      <div className="analytics-month-values">
+                        <span className="analytics-income"><CurrencyAmount amountMinor={point.income_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></span>
+                        <span className="analytics-expense"><CurrencyAmount amountMinor={point.expense_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+
+              <section className="surface-card analytics-section">
+                <div className="section-heading">
+                  <div><p className="eyebrow">РАСХОДЫ</p><h3>По категориям</h3></div>
+                </div>
+                {analytics.expense_categories.length === 0 ? (
+                  <p className="muted">За выбранный период расходов нет.</p>
+                ) : analytics.expense_categories.map((item) => (
+                  <div className="analytics-category-row" key={item.category_id}>
+                    <div className="analytics-category-heading"><strong>{item.category_name}</strong><span>{item.share_percent}%</span></div>
+                    <div className="analytics-category-track"><span style={{ width: `${Math.min(100, Number(item.share_percent))}%` }} /></div>
+                    <strong><CurrencyAmount amountMinor={item.amount_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                  </div>
+                ))}
+              </section>
+
+              <section className="surface-card analytics-section">
+                <div className="section-heading">
+                  <div><p className="eyebrow">ДОХОДЫ</p><h3>По категориям</h3></div>
+                </div>
+                {analytics.income_categories.length === 0 ? (
+                  <p className="muted">За выбранный период доходов нет.</p>
+                ) : analytics.income_categories.map((item) => (
+                  <div className="analytics-category-row" key={item.category_id}>
+                    <div className="analytics-category-heading"><strong>{item.category_name}</strong><span>{item.share_percent}%</span></div>
+                    <div className="analytics-category-track income-track"><span style={{ width: `${Math.min(100, Number(item.share_percent))}%` }} /></div>
+                    <strong><CurrencyAmount amountMinor={item.amount_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                  </div>
+                ))}
+              </section>
+            </>
+          ) : (
+            <div className="empty-state"><strong>Нет данных аналитики</strong><p>Подключитесь к сети и обновите отчёт.</p></div>
+          )}
+        </>
+      )}
 
       {view === "settings" && (
         <>
