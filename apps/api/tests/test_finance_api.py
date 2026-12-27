@@ -626,6 +626,19 @@ def test_fx_exchange_posts_two_currencies_and_fee_once_with_idempotency() -> Non
         assert allocations[0].direction == "expense"
         assert allocations[0].amount_minor == 100
 
+    backup = client.get("/api/v1/export/json").json()
+    exported = next(item for item in backup["transactions"] if item["id"] == transaction["id"])
+    assert exported["exchange_rate"] == "3.700000000000"
+    assert exported["exchange_fee_minor"] == 100
+
+    csv_response = client.get("/api/v1/export/transactions.csv")
+    csv_rows = list(
+        csv.DictReader(io.StringIO(csv_response.content.decode("utf-8-sig")))
+    )
+    csv_exchange = next(row for row in csv_rows if row["transaction_id"] == transaction["id"])
+    assert csv_exchange["exchange_rate"] == "3.700000000000"
+    assert csv_exchange["exchange_fee_minor"] == "100"
+
 
 def test_fx_exchange_rejects_same_currency_accounts_and_missing_fee_category() -> None:
     first_account = create_account("Первый BYN")
