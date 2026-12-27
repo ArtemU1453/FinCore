@@ -185,11 +185,12 @@ FinCore/
 
 ## 7. Фактический статус на 27.12.2026
 
-- PR #1–#10 объединены в `main`.
+- PR #1–#11 объединены в `main`.
 - PR #6: IndexedDB, локальная очередь транзакций, Idempotency-Key и PWA shell; GitHub Actions завершился успешно.
 - PR #7 объединён в `main`: синхронизация очереди требует активную сессию; при HTTP 401 приватный кэш очищается, очередь сохраняется, требуется повторный вход. GitHub Actions прошёл.
 - PR #8 объединён в `main`: ручной JSON-экспорт финансовых данных и CSV-экспорт операций; GitHub Actions прошёл.
-- Этап 5b: скрипты зашифрованного PostgreSQL backup через age, checksum, retention, проверка и restore, Docker Compose backup profile и инструкции cron реализуются в `feature/10-encrypted-auto-backups`.
-- Требуют отдельного внедрения на production-сервере: установка cron, хранение копий вне основного диска и регулярное пробное восстановление в отдельную БД.
-- Этап 6a: NBRB rate sync, нормализация `Cur_OfficialRate / Cur_Scale`, исторические ручные overrides и прямой/обратный/кросс-курс к BYN реализуются в `feature/13-byn-exchange-rates`.
-- Проведение обменов валют, UI курсов, чеки, бюджеты и аналитика остаются отдельными задачами.
+- PR #9 объединил зашифрованные PostgreSQL backup-скрипты через age, SHA-256, retention, проверку и restore, Docker Compose backup profile и cron runner.
+- PR #10 добавил интеграционную проверку полного backup → decrypt → restore в отдельную PostgreSQL БД; GitHub Actions прошёл.
+- Для production отдельно требуется включить cron, настроить хранение копий вне основного диска и регулярно выполнять пробное восстановление.
+- PR #11 объединил NBRB rate sync, нормализацию `Cur_OfficialRate / Cur_Scale`, исторические ручные overrides, API и интерфейс курсов; миграции PostgreSQL, Ruff, pytest, TypeScript, build и backup integration прошли.
+- Следующий приоритет: валютные обмены как двойные проводки, применение исторических курсов к сводным остаткам и отчётам. Чеки, бюджеты и аналитика остаются отдельными этапами.
