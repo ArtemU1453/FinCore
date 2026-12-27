@@ -112,7 +112,10 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
-  const [budgets, setBudgets] = useState<Budget[]>([]);\n  const [analytics, setAnalytics] = useState<AnalyticsReport | null>(null);\n  const [analyticsFrom, setAnalyticsFrom] = useState(() => dateInTimeZone("Europe/Minsk").slice(0, 4) + "-01-01");\n  const [analyticsTo, setAnalyticsTo] = useState(() => dateInTimeZone("Europe/Minsk"));
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [analytics, setAnalytics] = useState<AnalyticsReport | null>(null);
+  const [analyticsFrom, setAnalyticsFrom] = useState(() => dateInTimeZone("Europe/Minsk").slice(0, 4) + "-01-01");
+  const [analyticsTo, setAnalyticsTo] = useState(() => dateInTimeZone("Europe/Minsk"));
   const [showBudgetForm, setShowBudgetForm] = useState(false);
   const [budgetName, setBudgetName] = useState("");
   const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");
@@ -384,7 +387,17 @@ export default function App() {
     });
   }
 
-  function handleOpenAnalytics() {\n    setView("analytics");\n    void runAction(async () => { setAnalytics(await api.analytics(analyticsFrom, analyticsTo, "BYN")); });\n  }\n\n  function handleRefreshAnalytics(event: FormEvent<HTMLFormElement>) {\n    event.preventDefault();\n    void runAction(async () => { setAnalytics(await api.analytics(analyticsFrom, analyticsTo, "BYN")); });\n  }\n\n  function handleArchiveBudget(budgetId: string) {
+  function handleOpenAnalytics() {
+    setView("analytics");
+    void runAction(async () => { setAnalytics(await api.analytics(analyticsFrom, analyticsTo, "BYN")); });
+  }
+
+  function handleRefreshAnalytics(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAction(async () => { setAnalytics(await api.analytics(analyticsFrom, analyticsTo, "BYN")); });
+  }
+
+  function handleArchiveBudget(budgetId: string) {
     void runAction(async () => {
       await api.archiveBudget(budgetId);
       const nextBudgets = await api.budgets();
@@ -700,6 +713,7 @@ export default function App() {
       <nav className="main-nav" aria-label="Разделы приложения">
         <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
+        <button className={view === "analytics" ? "nav-item active" : "nav-item"} onClick={handleOpenAnalytics}>Аналитика</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
         <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
