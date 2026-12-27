@@ -1,3 +1,4 @@
+import calendar
 import csv
 import io
 import json
@@ -667,5 +668,159 @@ def test_fx_exchange_rejects_same_currency_accounts_and_missing_fee_category() -
         "/api/v1/exchanges",
         headers={"Idempotency-Key": "fx-exchange-fee-no-category"},
         json=payload,
+    )
+    assert response.status_code == 422
+
+
+
+def test_monthly_budget_tracks_expenses_and_category_limits() -> None:
+    today = datetime.now(ZoneInfo("Europe/Minsk")).date()
+    start_date = today.replace(day=1)
+    end_date = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    account_id = create_account("Бюджетный счёт")
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(Category(id=category_id, name="Продукты", category_type="expense"))
+        db.commit()
+
+    now = datetime.now(timezone.utc)
+    local_date = now.astimezone(ZoneInfo("Europe/Minsk")).date()
+    transaction = client.post(
+        "/api/v1/transactions",
+        headers={"Idempotency-Key": "budget-expense-operation-0001"},
+        json={
+            "transaction_type": "expense",
+            "account_id": account_id,
+            "amount_minor": 10_000,
+            "currency_code": "BYN",
+            "category_id": str(category_id),
+            "occurred_at": now.isoformat(),
+            "local_date": local_date.isoformat(),
+            "time_zone": "Europe/Minsk",
+            "description": "Продукты",
+        },
+    )
+    assert transaction.status_code == 201
+
+    created = client.post(
+        "/api/v1/budgets",
+        json={
+            "name": "Месячный бюджет",
+            "period_type": "monthly",
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "currency_code": "BYN",
+            "total_limit_minor": 100_000,
+            "limits": [{"category_id": str(category_id), "limit_minor": 30_000}],
+        },
+    )
+    assert created.status_code == 201
+    budget = created.json()
+    assert budget["total_spent_minor"] == 10_000
+    assert budget["total_remaining_minor"] == 90_000
+    assert budget["usage_percent"] == "10.00"
+    assert budget["limits"][0]["spent_minor"] == 10_000
+    assert budget["limits"][0]["remaining_minor"] == 20_000
+    assert budget["limits"][0]["usage_percent"] == "33.33"
+    assert budget["is_complete"] is True
+
+
+def test_custom_budget_converts_historical_foreign_expenses_and_flags_missing_rates() -> None:
+    now = datetime.now(timezone.utc)
+    local_date = now.astimezone(ZoneInfo("Europe/Minsk")).date()
+    account_eur = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "EUR",
+            "account_type": "bank",
+            "currency_code": "EUR",
+            "opening_balance_minor": 50_000,
+            "opening_date": local_date.isoformat(),
+        },
+    )
+    with TestingSessionLocal() as db:
+        db.add(Currency(code="CAD", name="Канадский доллар", symbol_key="cad", minor_units=2))
+        db.commit()
+    account_cad = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "CAD",
+            "account_type": "bank",
+            "currency_code": "CAD",
+            "opening_balance_minor": 50_000,
+            "opening_date": local_date.isoformat(),
+        },
+    )
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(
+            Category(id=category_id, name="Покупки", category_type="expense")
+        )
+        db.add(
+            ExchangeRate(
+                base_currency="EUR",
+                quote_currency="BYN",
+                rate=Decimal("3.500000000000"),
+                rate_date=datetime.combine(local_date, time.min, tzinfo=timezone.utc),
+                source="NBRB",
+                is_manual_override=False,
+            )
+        )
+        db.commit()
+
+    for account, currency, key in [
+        (account_eur.json()["id"], "EUR", "budget-eur-expense-0001"),
+        (account_cad.json()["id"], "CAD", "budget-cad-expense-0001"),
+    ]:
+        response = client.post(
+            "/api/v1/transactions",
+            headers={"Idempotency-Key": key},
+            json={
+                "transaction_type": "expense",
+                "account_id": account,
+                "amount_minor": 10_000,
+                "currency_code": currency,
+                "category_id": str(category_id),
+                "occurred_at": now.isoformat(),
+                "local_date": local_date.isoformat(),
+                "time_zone": "Europe/Minsk",
+                "description": f"Расход {currency}",
+            },
+        )
+        assert response.status_code == 201
+
+    created = client.post(
+        "/api/v1/budgets",
+        json={
+            "name": "Произвольный период",
+            "period_type": "custom",
+            "start_date": local_date.isoformat(),
+            "end_date": local_date.isoformat(),
+            "currency_code": "BYN",
+            "total_limit_minor": 100_000,
+            "limits": [{"category_id": str(category_id), "limit_minor": 50_000}],
+        },
+    )
+    assert created.status_code == 201
+    budget = created.json()
+    assert budget["period_type"] == "custom"
+    assert budget["total_spent_minor"] == 35_000
+    assert budget["total_remaining_minor"] == 65_000
+    assert budget["unconverted_allocations"] == 1
+    assert budget["is_complete"] is False
+    assert budget["limits"][0]["spent_minor"] == 35_000
+
+
+def test_monthly_budget_rejects_partial_calendar_month() -> None:
+    response = client.post(
+        "/api/v1/budgets",
+        json={
+            "name": "Неполный месяц",
+            "period_type": "monthly",
+            "start_date": "2026-12-02",
+            "end_date": "2026-12-31",
+            "currency_code": "BYN",
+            "total_limit_minor": 10_000,
+        },
     )
     assert response.status_code == 422
