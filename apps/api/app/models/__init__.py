@@ -4,6 +4,7 @@ from app.models.ledger import (
     Category,
     CategoryAllocation,
     Currency,
+    ExchangeRate,
     Transaction,
 )
 
@@ -13,5 +14,6 @@ __all__ = [
     "Category",
     "CategoryAllocation",
     "Currency",
+    "ExchangeRate",
     "Transaction",
 ]
