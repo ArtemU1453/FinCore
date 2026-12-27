@@ -4,6 +4,7 @@ import json
 import os
 from datetime import date, datetime, timezone
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -304,6 +305,8 @@ def test_manual_exports_include_full_transaction_movements_and_allocations() -> 
         db.add(Category(id=category_id, name="Продукты", category_type="expense"))
         db.commit()
 
+    occurred_at = datetime.now(timezone.utc)
+    local_date = occurred_at.astimezone(ZoneInfo("Europe/Minsk")).date().isoformat()
     transaction_response = client.post(
         "/api/v1/transactions",
         headers={"Idempotency-Key": "export-test-operation-0001"},
@@ -313,8 +316,8 @@ def test_manual_exports_include_full_transaction_movements_and_allocations() -> 
             "amount_minor": 12_345,
             "currency_code": "BYN",
             "category_id": str(category_id),
-            "occurred_at": datetime.now(timezone.utc).isoformat(),
-            "local_date": date.today().isoformat(),
+            "occurred_at": occurred_at.isoformat(),
+            "local_date": local_date,
             "time_zone": "Europe/Minsk",
             "description": "Покупка для экспорта",
         },
