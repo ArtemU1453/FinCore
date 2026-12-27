@@ -934,7 +934,11 @@ def test_analytics_aggregates_income_expenses_and_historical_currency_conversion
 
     response = client.get(
         "/api/v1/analytics",
-        params={"from": from_date.isoformat(), "to": local_date.isoformat(), "currency_code": "BYN"},
+        params={
+            "from": from_date.isoformat(),
+            "to": local_date.isoformat(),
+            "currency_code": "BYN",
+        },
     )
     assert response.status_code == 200
     analytics = response.json()
@@ -979,7 +983,11 @@ def test_analytics_aggregates_income_expenses_and_historical_currency_conversion
 
     incomplete = client.get(
         "/api/v1/analytics",
-        params={"from": from_date.isoformat(), "to": local_date.isoformat(), "currency_code": "BYN"},
+        params={
+            "from": from_date.isoformat(),
+            "to": local_date.isoformat(),
+            "currency_code": "BYN",
+        },
     ).json()
     assert incomplete["unconverted_allocations"] == 1
     assert incomplete["is_complete"] is False

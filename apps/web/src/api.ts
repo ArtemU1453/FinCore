@@ -41,6 +41,35 @@ export type Category = {
   is_active: boolean;
 };
 
+export type AnalyticsPeriod = {
+  period: string;
+  income_minor: number;
+  expense_minor: number;
+  net_minor: number;
+};
+
+export type AnalyticsCategory = {
+  category_id: string;
+  category_name: string;
+  amount_minor: number;
+  share_percent: string;
+};
+
+export type Analytics = {
+  from_date: string;
+  to_date: string;
+  currency_code: string;
+  income_minor: number;
+  expense_minor: number;
+  net_minor: number;
+  savings_rate_percent: string | null;
+  unconverted_allocations: number;
+  is_complete: boolean;
+  monthly: AnalyticsPeriod[];
+  expense_categories: AnalyticsCategory[];
+  income_categories: AnalyticsCategory[];
+};
+
 export type BudgetLine = {
   category_id: string;
   category_name: string;
@@ -213,6 +242,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  analytics: (fromDate?: string, toDate?: string, currencyCode = "BYN") => {
+    const params = new URLSearchParams();
+    if (fromDate) params.set("from", fromDate);
+    if (toDate) params.set("to", toDate);
+    params.set("currency_code", currencyCode);
+    return request<Analytics>(`/analytics?${params.toString()}`);
+  },
   budgets: () => request<Budget[]>("/budgets"),
   createBudget: (payload: BudgetCreatePayload) =>
     request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),

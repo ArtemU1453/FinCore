@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -14,7 +14,7 @@ import {
 } from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
-type View = "overview" | "transactions" | "budgets" | "settings";
+type View = "overview" | "transactions" | "budgets" | "analytics" | "settings";
 type TransactionType = "income" | "expense" | "transfer" | "exchange";
 
 type BudgetLineDraft = { categoryId: string; amount: string };
@@ -113,6 +113,10 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [analyticsFrom, setAnalyticsFrom] = useState(() => `${dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 4)}-01-01`);
+  const [analyticsTo, setAnalyticsTo] = useState(() => dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  const [analyticsCurrency, setAnalyticsCurrency] = useState("BYN");
   const [showBudgetForm, setShowBudgetForm] = useState(false);
   const [budgetName, setBudgetName] = useState("");
   const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");
@@ -174,7 +178,7 @@ export default function App() {
 
   async function loadDashboard() {
     try {
-      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets] =
+      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics] =
         await Promise.all([
           api.accounts(),
           api.currencies(),
@@ -183,6 +187,7 @@ export default function App() {
           api.passkeys(),
           api.exchangeRates(),
           api.budgets(),
+          api.analytics(analyticsFrom, analyticsTo, analyticsCurrency),
         ]);
       setAccounts(nextAccounts);
       setCurrencies(nextCurrencies);
@@ -190,6 +195,7 @@ export default function App() {
       setTransactions(nextTransactions);
       setExchangeRates(nextExchangeRates);
       setBudgets(nextBudgets);
+      setAnalytics(nextAnalytics);
       setPasskeys(nextPasskeys);
       await Promise.all([
         setCache("accounts", nextAccounts),
@@ -198,6 +204,7 @@ export default function App() {
         setCache("transactions", nextTransactions),
         setCache("exchangeRates", nextExchangeRates),
         setCache("budgets", nextBudgets),
+        setCache("analytics", nextAnalytics),
       ]);
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
@@ -207,7 +214,7 @@ export default function App() {
         await clearCache();
         throw reason;
       }
-      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets] =
+      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets, cachedAnalytics] =
         await Promise.all([
           getCache("accounts"),
           getCache("currencies"),
@@ -215,6 +222,7 @@ export default function App() {
           getCache("transactions"),
           getCache("exchangeRates"),
           getCache("budgets"),
+          getCache("analytics"),
         ]);
       if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
         throw reason;
@@ -225,6 +233,7 @@ export default function App() {
       setTransactions(cachedTransactions);
       setExchangeRates(cachedExchangeRates ?? []);
       setBudgets(cachedBudgets ?? []);
+      setAnalytics(cachedAnalytics);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
     }
@@ -333,6 +342,14 @@ export default function App() {
     });
   }
 
+  function handleRefreshAnalytics() {
+    void runAction(async () => {
+      const result = await api.analytics(analyticsFrom, analyticsTo, analyticsCurrency);
+      setAnalytics(result);
+      await setCache("analytics", result);
+    });
+  }
+
   function handleCreateBudget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runAction(async () => {
@@ -396,9 +413,7 @@ export default function App() {
   function handleSyncRates() {
     void runAction(async () => {
       const summary = await api.syncExchangeRates();
-      const nextRates = await api.exchangeRates();
-      setExchangeRates(nextRates);
-      await setCache("exchangeRates", nextRates);
+      await loadDashboard();
       setRateSyncMessage(
         `НБРБ: добавлено ${summary.inserted}, обновлено ${summary.updated}. Дата курса: ${summary.latest_rate_date ?? "нет данных"}.`,
       );
@@ -419,9 +434,7 @@ export default function App() {
         rate_date: rateDate,
         note: rateNote.trim() || undefined,
       });
-      const nextRates = await api.exchangeRates();
-      setExchangeRates(nextRates);
-      await setCache("exchangeRates", nextRates);
+      await loadDashboard();
       setRateValue("");
       setRateNote("");
       setRateSyncMessage(`Ручной курс ${rateCurrency}/BYN сохранён с ${dateLabel(rateDate)}.`);
@@ -452,8 +465,12 @@ export default function App() {
       await clearCache();
       setAuthenticated(false);
       setAccounts([]);
+      setCurrencies([]);
+      setCategories([]);
       setTransactions([]);
       setExchangeRates([]);
+      setBudgets([]);
+      setAnalytics(null);
       setPasskeys([]);
       setPassword("");
     });
@@ -701,6 +718,7 @@ export default function App() {
         <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
+        <button className={view === "analytics" ? "nav-item active" : "nav-item"} onClick={() => setView("analytics")}>Аналитика</button>
         <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
 
@@ -1109,6 +1127,112 @@ export default function App() {
         </>
       )}
 
+
+      {view === "analytics" && (
+        <>
+          <div className="page-title-row">
+            <div><p className="eyebrow">ДВИЖЕНИЕ ДЕНЕГ</p><h2 className="page-title">Аналитика</h2></div>
+          </div>
+          <section className="surface-card analytics-filters">
+            <label>С даты
+              <input type="date" value={analyticsFrom} onChange={(event) => setAnalyticsFrom(event.target.value)} />
+            </label>
+            <label>По дату
+              <input type="date" value={analyticsTo} onChange={(event) => setAnalyticsTo(event.target.value)} />
+            </label>
+            <label>Валюта отчёта
+              <select value={analyticsCurrency} onChange={(event) => setAnalyticsCurrency(event.target.value)}>
+                {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
+              </select>
+            </label>
+            <button className="primary-button" onClick={handleRefreshAnalytics} disabled={busy || !isOnline}>Обновить</button>
+          </section>
+
+          {analytics ? (
+            <>
+              <section className="analytics-summary-grid">
+                <article className="surface-card analytics-summary-card">
+                  <span>Доходы</span>
+                  <strong className="analytics-income"><CurrencyAmount amountMinor={analytics.income_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                </article>
+                <article className="surface-card analytics-summary-card">
+                  <span>Расходы</span>
+                  <strong className="analytics-expense"><CurrencyAmount amountMinor={analytics.expense_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                </article>
+                <article className="surface-card analytics-summary-card">
+                  <span>Чистый поток</span>
+                  <strong className={analytics.net_minor < 0 ? "budget-over-limit" : "analytics-income"}><CurrencyAmount amountMinor={analytics.net_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                </article>
+                <article className="surface-card analytics-summary-card">
+                  <span>Доля сбережений</span>
+                  <strong>{analytics.savings_rate_percent === null ? "—" : `${analytics.savings_rate_percent}%`}</strong>
+                </article>
+              </section>
+
+              {!analytics.is_complete && (
+                <p className="budget-warning analytics-warning" role="status">
+                  {analytics.unconverted_allocations} записей не удалось пересчитать по историческому курсу. Суммы в отчёте неполные.
+                </p>
+              )}
+
+              <section className="surface-card analytics-section">
+                <div className="section-heading">
+                  <div><p className="eyebrow">ПО МЕСЯЦАМ</p><h3>Доходы и расходы</h3></div>
+                  <div className="analytics-legend"><span><i className="legend-income" /> Доходы</span><span><i className="legend-expense" /> Расходы</span></div>
+                </div>
+                {analytics.monthly.map((point) => {
+                  const max = Math.max(1, ...analytics.monthly.flatMap((item) => [item.income_minor, item.expense_minor]));
+                  return (
+                    <div className="analytics-month-row" key={point.period}>
+                      <strong>{point.period}</strong>
+                      <div className="analytics-month-bars">
+                        <div className="analytics-bar-track"><span className="analytics-bar-income" style={{ width: `${point.income_minor / max * 100}%` }} /></div>
+                        <div className="analytics-bar-track"><span className="analytics-bar-expense" style={{ width: `${point.expense_minor / max * 100}%` }} /></div>
+                      </div>
+                      <div className="analytics-month-values">
+                        <span className="analytics-income"><CurrencyAmount amountMinor={point.income_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></span>
+                        <span className="analytics-expense"><CurrencyAmount amountMinor={point.expense_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </section>
+
+              <section className="surface-card analytics-section">
+                <div className="section-heading">
+                  <div><p className="eyebrow">РАСХОДЫ</p><h3>По категориям</h3></div>
+                </div>
+                {analytics.expense_categories.length === 0 ? (
+                  <p className="muted">За выбранный период расходов нет.</p>
+                ) : analytics.expense_categories.map((item) => (
+                  <div className="analytics-category-row" key={item.category_id}>
+                    <div className="analytics-category-heading"><strong>{item.category_name}</strong><span>{item.share_percent}%</span></div>
+                    <div className="analytics-category-track"><span style={{ width: `${Math.min(100, Number(item.share_percent))}%` }} /></div>
+                    <strong><CurrencyAmount amountMinor={item.amount_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                  </div>
+                ))}
+              </section>
+
+              <section className="surface-card analytics-section">
+                <div className="section-heading">
+                  <div><p className="eyebrow">ДОХОДЫ</p><h3>По категориям</h3></div>
+                </div>
+                {analytics.income_categories.length === 0 ? (
+                  <p className="muted">За выбранный период доходов нет.</p>
+                ) : analytics.income_categories.map((item) => (
+                  <div className="analytics-category-row" key={item.category_id}>
+                    <div className="analytics-category-heading"><strong>{item.category_name}</strong><span>{item.share_percent}%</span></div>
+                    <div className="analytics-category-track income-track"><span style={{ width: `${Math.min(100, Number(item.share_percent))}%` }} /></div>
+                    <strong><CurrencyAmount amountMinor={item.amount_minor} currency={analytics.currency_code} minorUnits={currencyFor(analytics.currency_code)?.minor_units ?? 2} /></strong>
+                  </div>
+                ))}
+              </section>
+            </>
+          ) : (
+            <div className="empty-state"><strong>Нет данных аналитики</strong><p>Подключитесь к сети и обновите отчёт.</p></div>
+          )}
+        </>
+      )}
 
       {view === "settings" && (
         <>
