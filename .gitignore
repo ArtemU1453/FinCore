@@ -20,6 +20,7 @@ venv/
 # Local data and uploads
 data/
 uploads/
+var/
 backups/
 *.sqlite3
 

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Receipt, type ReceiptItem, type ReceiptItemPayload, type ReceiptItemUpdatePayload, type ReceiptUpdatePayload, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -14,7 +14,7 @@ import {
 } from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
-type View = "overview" | "transactions" | "budgets" | "analytics" | "settings";
+type View = "overview" | "transactions" | "budgets" | "analytics" | "receipts" | "settings";
 type TransactionType = "income" | "expense" | "transfer" | "exchange";
 
 type BudgetLineDraft = { categoryId: string; amount: string };
@@ -65,6 +65,16 @@ function dateInTimeZone(timeZone: string, now = new Date()): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+function toLocalDateTimeInput(value: string): string {
+  const date = new Date(value);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+function amountInputFromMinor(amountMinor: number, minorUnits: number): string {
+  return (amountMinor / 10 ** minorUnits).toFixed(minorUnits);
+}
+
 function monthRange(value: string): { start: string; end: string } {
   const [year, month] = value.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -113,6 +123,20 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [receiptMerchant, setReceiptMerchant] = useState("");
+  const [receiptDate, setReceiptDate] = useState(() => toLocalDateTimeInput(new Date().toISOString()));
+  const [receiptCurrency, setReceiptCurrency] = useState("BYN");
+  const [receiptTotal, setReceiptTotal] = useState("");
+  const [receiptAccountId, setReceiptAccountId] = useState("");
+  const [receiptItemName, setReceiptItemName] = useState("");
+  const [receiptItemQuantity, setReceiptItemQuantity] = useState("1");
+  const [receiptItemUnit, setReceiptItemUnit] = useState("");
+  const [receiptItemPrice, setReceiptItemPrice] = useState("");
+  const [receiptItemDiscount, setReceiptItemDiscount] = useState("0");
+  const [receiptItemTotal, setReceiptItemTotal] = useState("");
+  const [receiptItemCategoryId, setReceiptItemCategoryId] = useState("");
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [analyticsFrom, setAnalyticsFrom] = useState(() => `${dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 4)}-01-01`);
   const [analyticsTo, setAnalyticsTo] = useState(() => dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
@@ -178,7 +202,7 @@ export default function App() {
 
   async function loadDashboard() {
     try {
-      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics] =
+      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics, nextReceipts] =
         await Promise.all([
           api.accounts(),
           api.currencies(),
@@ -188,6 +212,7 @@ export default function App() {
           api.exchangeRates(),
           api.budgets(),
           api.analytics(analyticsFrom, analyticsTo, analyticsCurrency),
+          api.receipts(),
         ]);
       setAccounts(nextAccounts);
       setCurrencies(nextCurrencies);
@@ -195,6 +220,7 @@ export default function App() {
       setTransactions(nextTransactions);
       setExchangeRates(nextExchangeRates);
       setBudgets(nextBudgets);
+      setReceipts(nextReceipts);
       setAnalytics(nextAnalytics);
       setPasskeys(nextPasskeys);
       await Promise.all([
@@ -205,6 +231,7 @@ export default function App() {
         setCache("exchangeRates", nextExchangeRates),
         setCache("budgets", nextBudgets),
         setCache("analytics", nextAnalytics),
+        setCache("receipts", nextReceipts),
       ]);
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
@@ -214,7 +241,7 @@ export default function App() {
         await clearCache();
         throw reason;
       }
-      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets, cachedAnalytics] =
+      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets, cachedAnalytics, cachedReceipts] =
         await Promise.all([
           getCache("accounts"),
           getCache("currencies"),
@@ -223,6 +250,7 @@ export default function App() {
           getCache("exchangeRates"),
           getCache("budgets"),
           getCache("analytics"),
+          getCache("receipts"),
         ]);
       if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
         throw reason;
@@ -233,6 +261,7 @@ export default function App() {
       setTransactions(cachedTransactions);
       setExchangeRates(cachedExchangeRates ?? []);
       setBudgets(cachedBudgets ?? []);
+      setReceipts(cachedReceipts ?? []);
       setAnalytics(cachedAnalytics);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
@@ -342,6 +371,140 @@ export default function App() {
     });
   }
 
+  function handleSelectReceipt(receipt: Receipt) {
+    setSelectedReceiptId(receipt.id);
+    setReceiptMerchant(receipt.merchant_name ?? "");
+    setReceiptDate(
+      receipt.purchased_at
+        ? toLocalDateTimeInput(receipt.purchased_at)
+        : toLocalDateTimeInput(new Date().toISOString()),
+    );
+    const currencyCode = receipt.currency_code ?? "BYN";
+    setReceiptCurrency(currencyCode);
+    setReceiptTotal(
+      receipt.total_minor !== null
+        ? amountInputFromMinor(
+            receipt.total_minor,
+            currencyFor(currencyCode)?.minor_units ?? 2,
+          )
+        : "",
+    );
+    setReceiptAccountId(
+      accounts.find((account) => account.currency_code === currencyCode)?.id ?? "",
+    );
+    setReceiptItemCategoryId(
+      categories.find((category) => category.category_type === "expense")?.id ?? "",
+    );
+  }
+
+  async function refreshReceiptList(): Promise<Receipt[]> {
+    const nextReceipts = await api.receipts();
+    setReceipts(nextReceipts);
+    await setCache("receipts", nextReceipts);
+    return nextReceipts;
+  }
+
+  function handleReceiptUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    void runAction(async () => {
+      const created = await api.uploadReceipt(file);
+      await refreshReceiptList();
+      handleSelectReceipt(created);
+      setView("receipts");
+    });
+  }
+
+  function handleSaveReceiptDetails(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      const currency = currencyFor(receiptCurrency);
+      if (!currency) throw new Error("Выберите валюту чека.");
+      const purchasedAt = new Date(receiptDate);
+      if (Number.isNaN(purchasedAt.getTime())) {
+        throw new Error("Укажите корректные дату и время покупки.");
+      }
+      const { localDate, timeZone } = localDateAndZone(purchasedAt);
+      const payload: ReceiptUpdatePayload = {
+        merchant_name: receiptMerchant.trim() || null,
+        purchased_at: purchasedAt.toISOString(),
+        local_date: localDate,
+        time_zone: timeZone,
+        currency_code: receiptCurrency,
+        total_minor: parseAmount(receiptTotal, currency.minor_units),
+      };
+      await api.updateReceipt(selectedReceiptId, payload);
+      await refreshReceiptList();
+    });
+  }
+
+  function handleAddReceiptItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      const currency = currencyFor(receiptCurrency);
+      if (!currency) throw new Error("Выберите валюту чека.");
+      if (!receiptItemCategoryId) throw new Error("Назначьте категорию расхода.");
+      const payload: ReceiptItemPayload = {
+        name: receiptItemName.trim(),
+        quantity: receiptItemQuantity,
+        unit: receiptItemUnit.trim() || null,
+        unit_price_minor: receiptItemPrice.trim()
+          ? parseAmount(receiptItemPrice, currency.minor_units)
+          : null,
+        discount_minor: parseAmount(receiptItemDiscount || "0", currency.minor_units),
+        total_minor: parseAmount(receiptItemTotal, currency.minor_units),
+        category_id: receiptItemCategoryId,
+      };
+      await api.addReceiptItem(selectedReceiptId, payload);
+      await refreshReceiptList();
+      setReceiptItemName("");
+      setReceiptItemQuantity("1");
+      setReceiptItemUnit("");
+      setReceiptItemPrice("");
+      setReceiptItemDiscount("0");
+      setReceiptItemTotal("");
+    });
+  }
+
+  function handleUpdateReceiptItem(
+    itemId: string,
+    payload: ReceiptItemUpdatePayload,
+  ) {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      await api.updateReceiptItem(selectedReceiptId, itemId, payload);
+      await refreshReceiptList();
+    });
+  }
+
+  function handleDeleteReceiptItem(itemId: string) {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      await api.deleteReceiptItem(selectedReceiptId, itemId);
+      await refreshReceiptList();
+    });
+  }
+
+  function handleConfirmReceipt() {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      if (!receiptAccountId) throw new Error("Выберите счёт для списания.");
+      await api.confirmReceipt(selectedReceiptId, receiptAccountId);
+      await loadDashboard();
+    });
+  }
+
+  function handleRejectReceipt() {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      await api.rejectReceipt(selectedReceiptId);
+      await refreshReceiptList();
+    });
+  }
+
   function handleRefreshAnalytics() {
     void runAction(async () => {
       const result = await api.analytics(analyticsFrom, analyticsTo, analyticsCurrency);
@@ -441,7 +604,7 @@ export default function App() {
     });
   }
 
-  function handleExport(format: "json" | "csv") {
+  function handleExport(format: "json" | "csv" | "archive") {
     void runAction(async () => {
       if (!navigator.onLine) throw new Error("Для экспорта требуется подключение к FinCore.");
       const { blob, filename } = await api.downloadExport(format);
@@ -470,6 +633,8 @@ export default function App() {
       setTransactions([]);
       setExchangeRates([]);
       setBudgets([]);
+      setReceipts([]);
+      setSelectedReceiptId(null);
       setAnalytics(null);
       setPasskeys([]);
       setPassword("");
@@ -719,6 +884,7 @@ export default function App() {
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
         <button className={view === "analytics" ? "nav-item active" : "nav-item"} onClick={() => setView("analytics")}>Аналитика</button>
+        <button className={view === "receipts" ? "nav-item active" : "nav-item"} onClick={() => setView("receipts")}>Чеки</button>
         <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
 
@@ -1234,6 +1400,180 @@ export default function App() {
         </>
       )}
 
+      {view === "receipts" && (
+        <>
+          <div className="page-title-row">
+            <div><p className="eyebrow">ДОКУМЕНТЫ И ПОКУПКИ</p><h2 className="page-title">Чеки</h2></div>
+            <label className={isOnline && !busy ? "primary-button receipt-upload-button" : "primary-button receipt-upload-button disabled"}>
+              + Загрузить чек
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                capture="environment"
+                onChange={handleReceiptUpload}
+                disabled={!isOnline || busy}
+              />
+            </label>
+          </div>
+          <div className="receipts-layout">
+            <section className="receipt-list">
+              {receipts.length === 0 ? (
+                <div className="empty-state">
+                  <strong>Чеков пока нет</strong>
+                  <p>Загрузите фотографию или PDF. Оригиналы хранятся отдельно от публичных файлов приложения.</p>
+                </div>
+              ) : receipts.map((receipt) => (
+                <button
+                  type="button"
+                  className={selectedReceiptId === receipt.id ? "receipt-list-card selected" : "receipt-list-card"}
+                  key={receipt.id}
+                  onClick={() => handleSelectReceipt(receipt)}
+                >
+                  <span className="receipt-list-top">
+                    <strong>{receipt.merchant_name || receipt.original_filename}</strong>
+                    <span className={`receipt-status receipt-status-${receipt.status}`}>
+                      {receipt.status === "confirmed" ? "Проведён" : receipt.status === "rejected" ? "Отклонён" : receipt.status === "needs_review" ? "Проверка" : "Загружен"}
+                    </span>
+                  </span>
+                  <span>{receipt.local_date ? dateLabel(receipt.local_date) : "Дата не указана"}</span>
+                  <span className="receipt-list-bottom">
+                    <small>{receipt.items.length} поз.</small>
+                    <strong>
+                      {receipt.total_minor !== null && receipt.currency_code
+                        ? <CurrencyAmount amountMinor={receipt.total_minor} currency={receipt.currency_code} minorUnits={currencyFor(receipt.currency_code)?.minor_units ?? 2} />
+                        : "Сумма не указана"}
+                    </strong>
+                  </span>
+                </button>
+              ))}
+            </section>
+
+            <section className="receipt-detail">
+              {(() => {
+                const selectedReceipt = receipts.find((receipt) => receipt.id === selectedReceiptId);
+                if (!selectedReceipt) {
+                  return <div className="empty-state"><strong>Выберите чек</strong><p>Данные и товарные позиции появятся здесь.</p></div>;
+                }
+                const minorUnits = currencyFor(receiptCurrency)?.minor_units ?? 2;
+                const isClosed = selectedReceipt.status === "confirmed" || selectedReceipt.status === "rejected";
+                const itemsTotal = selectedReceipt.items.reduce((sum, item) => sum + (item.total_minor ?? 0), 0);
+                return (
+                  <>
+                    <div className="section-heading receipt-detail-heading">
+                      <div>
+                        <p className="eyebrow">ПРОВЕРКА ДОКУМЕНТА</p>
+                        <h3>{selectedReceipt.merchant_name || selectedReceipt.original_filename}</h3>
+                      </div>
+                      <a className="text-button" href={api.receiptFileUrl(selectedReceipt.id)} target="_blank" rel="noreferrer">Оригинал ↗</a>
+                    </div>
+                    <p className="receipt-ocr-note">
+                      {selectedReceipt.ocr_status === "not_started"
+                        ? "OCR и AI-разбор будут подключены следующим этапом. Сейчас можно вручную внести и проверить позиции."
+                        : `Статус распознавания: ${selectedReceipt.ocr_status}`}
+                    </p>
+
+                    <form className="form-grid receipt-details-form" onSubmit={handleSaveReceiptDetails}>
+                      <label className="wide-field">Магазин
+                        <input value={receiptMerchant} onChange={(event) => setReceiptMerchant(event.target.value)} disabled={isClosed} placeholder="Название магазина" />
+                      </label>
+                      <label>Дата и время
+                        <input type="datetime-local" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} disabled={isClosed} required />
+                      </label>
+                      <label>Валюта
+                        <select value={receiptCurrency} onChange={(event) => { setReceiptCurrency(event.target.value); setReceiptAccountId(""); }} disabled={isClosed}>
+                          {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
+                        </select>
+                      </label>
+                      <label className="wide-field">Итого по чеку
+                        <input value={receiptTotal} onChange={(event) => setReceiptTotal(event.target.value)} inputMode="decimal" disabled={isClosed} required />
+                      </label>
+                      {!isClosed && <button className="primary-button wide-field" type="submit" disabled={busy || !isOnline}>Сохранить данные чека</button>}
+                    </form>
+
+                    <div className="receipt-items-section">
+                      <div className="section-heading">
+                        <div><p className="eyebrow">ПОЗИЦИИ</p><h3>Товары и категории</h3></div>
+                        <span className="muted">{selectedReceipt.items.length} поз.</span>
+                      </div>
+                      {selectedReceipt.items.length > 0 && selectedReceipt.items.map((item) => (
+                        <ReceiptItemEditor
+                          key={item.id}
+                          item={item}
+                          categories={categories}
+                          currency={receiptCurrency}
+                          minorUnits={minorUnits}
+                          busy={busy || isClosed}
+                          onSave={handleUpdateReceiptItem}
+                          onDelete={handleDeleteReceiptItem}
+                        />
+                      ))}
+                      {!isClosed && (
+                        <form className="receipt-add-item-form" onSubmit={handleAddReceiptItem}>
+                          <strong>Добавить позицию</strong>
+                          <label>Название товара
+                            <input value={receiptItemName} onChange={(event) => setReceiptItemName(event.target.value)} required placeholder="Например, Молоко 1 л" />
+                          </label>
+                          <div className="receipt-item-edit-grid">
+                            <label>Количество
+                              <input value={receiptItemQuantity} onChange={(event) => setReceiptItemQuantity(event.target.value)} inputMode="decimal" required />
+                            </label>
+                            <label>Ед.
+                              <input value={receiptItemUnit} onChange={(event) => setReceiptItemUnit(event.target.value)} placeholder="шт." />
+                            </label>
+                            <label>Цена за ед.
+                              <input value={receiptItemPrice} onChange={(event) => setReceiptItemPrice(event.target.value)} inputMode="decimal" />
+                            </label>
+                            <label>Скидка
+                              <input value={receiptItemDiscount} onChange={(event) => setReceiptItemDiscount(event.target.value)} inputMode="decimal" />
+                            </label>
+                            <label>Итого
+                              <input value={receiptItemTotal} onChange={(event) => setReceiptItemTotal(event.target.value)} inputMode="decimal" required />
+                            </label>
+                            <label>Категория
+                              <select value={receiptItemCategoryId} onChange={(event) => setReceiptItemCategoryId(event.target.value)} required>
+                                <option value="">Выберите</option>
+                                {categories.filter((category) => category.category_type === "expense").map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                              </select>
+                            </label>
+                          </div>
+                          <button className="primary-button" type="submit" disabled={busy || !isOnline}>Добавить товар</button>
+                        </form>
+                      )}
+                    </div>
+
+                    {!isClosed && (
+                      <div className="receipt-confirm-panel">
+                        <div className="receipt-total-check">
+                          <span>Сумма позиций</span>
+                          <strong><CurrencyAmount amountMinor={itemsTotal} currency={receiptCurrency} minorUnits={minorUnits} /></strong>
+                          <span>Итог чека</span>
+                          <strong>{selectedReceipt.total_minor === null ? "—" : <CurrencyAmount amountMinor={selectedReceipt.total_minor} currency={receiptCurrency} minorUnits={minorUnits} />}</strong>
+                        </div>
+                        {selectedReceipt.total_minor !== itemsTotal && (
+                          <p className="budget-warning">Сумма позиций должна совпадать с итогом чека перед проведением.</p>
+                        )}
+                        <label>Счёт списания
+                          <select value={receiptAccountId} onChange={(event) => setReceiptAccountId(event.target.value)}>
+                            <option value="">Выберите счёт {receiptCurrency}</option>
+                            {accounts.filter((account) => account.currency_code === receiptCurrency).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                          </select>
+                        </label>
+                        <div className="receipt-confirm-actions">
+                          <button className="primary-button" type="button" onClick={handleConfirmReceipt} disabled={busy || !isOnline || selectedReceipt.items.length === 0 || selectedReceipt.total_minor !== itemsTotal}>Провести расход</button>
+                          <button className="text-button danger-text" type="button" onClick={handleRejectReceipt} disabled={busy || !isOnline}>Отклонить чек</button>
+                        </div>
+                      </div>
+                    )}
+                    {selectedReceipt.status === "confirmed" && <p className="receipt-closed-note">Чек проведён. Операция: {selectedReceipt.transaction_id}</p>}
+                    {selectedReceipt.status === "rejected" && <p className="receipt-closed-note">Чек отклонён.</p>}
+                  </>
+                );
+              })()}
+            </section>
+          </div>
+        </>
+      )}
+
       {view === "settings" && (
         <>
           <div className="page-title-row">
@@ -1317,14 +1657,15 @@ export default function App() {
             <p className="eyebrow">ОСНОВНЫЕ ПАРАМЕТРЫ</p>
             <h3>Валюта отчётности</h3>
             <div className="setting-value"><CurrencyAmount amountMinor={0} currency="BYN" minorUnits={2} /><span>Белорусский рубль</span></div>
-            <p className="muted">После реализации сводных отчётов суммы в других валютах будут пересчитываться в BYN по официальным или ручным историческим курсам.</p>
+            <p className="muted">Все сводные суммы и аналитические отчёты пересчитываются в BYN по историческим официальным или ручным курсам.</p>
           </section>
           <section className="surface-card settings-card">
             <p className="eyebrow">ВАШИ ДАННЫЕ</p>
             <h3>Экспорт и резервная копия</h3>
-            <p className="muted">JSON содержит счета, категории, валюты, курсы и все операции с движениями и распределениями. CSV подходит для просмотра истории операций в таблицах.</p>
+            <p className="muted">JSON содержит финансовые данные, бюджеты и структуру чеков. ZIP дополнительно включает оригиналы загруженных чеков. Автоматические зашифрованные копии PostgreSQL и файлового хранилища создаются отдельным серверным заданием.</p>
             <div className="export-actions">
-              <button className="primary-button" onClick={() => handleExport("json")} disabled={busy || !isOnline}>Скачать полный JSON</button>
+              <button className="primary-button" onClick={() => handleExport("archive")} disabled={busy || !isOnline}>Скачать полный архив ZIP</button>
+              <button className="secondary-button" onClick={() => handleExport("json")} disabled={busy || !isOnline}>Экспорт JSON</button>
               <button className="secondary-button" onClick={() => handleExport("csv")} disabled={busy || !isOnline}>Экспорт операций CSV</button>
             </div>
             {!isOnline && <p className="form-hint">Экспорт доступен после восстановления подключения.</p>}
@@ -1465,5 +1806,107 @@ function TransactionList({
         );
       })}
     </div>
+  );
+}
+
+
+function ReceiptItemEditor({
+  item,
+  categories,
+  currency,
+  minorUnits,
+  busy,
+  onSave,
+  onDelete,
+}: {
+  item: ReceiptItem;
+  categories: Category[];
+  currency: string;
+  minorUnits: number;
+  busy: boolean;
+  onSave: (itemId: string, payload: ReceiptItemUpdatePayload) => void;
+  onDelete: (itemId: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(item.name);
+  const [quantity, setQuantity] = useState(String(item.quantity));
+  const [unit, setUnit] = useState(item.unit ?? "");
+  const [unitPrice, setUnitPrice] = useState(
+    item.unit_price_minor === null ? "" : amountInputFromMinor(item.unit_price_minor, minorUnits),
+  );
+  const [discount, setDiscount] = useState(amountInputFromMinor(item.discount_minor, minorUnits));
+  const [total, setTotal] = useState(
+    item.total_minor === null ? "" : amountInputFromMinor(item.total_minor, minorUnits),
+  );
+  const [categoryId, setCategoryId] = useState(item.category_id ?? "");
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onSave(item.id, {
+      name: name.trim(),
+      quantity,
+      unit: unit.trim() || null,
+      unit_price_minor: unitPrice.trim() ? parseAmount(unitPrice, minorUnits) : null,
+      discount_minor: parseAmount(discount || "0", minorUnits),
+      total_minor: parseAmount(total, minorUnits),
+      category_id: categoryId || null,
+    });
+    setEditing(false);
+  }
+
+  if (!editing) {
+    const categoryName = categories.find((category) => category.id === item.category_id)?.name ?? "Категория не выбрана";
+    return (
+      <article className="receipt-item-row">
+        <div className="receipt-item-main">
+          <strong>{item.name}</strong>
+          <span>{item.quantity} {item.unit ?? ""} · {categoryName}</span>
+        </div>
+        <strong className="receipt-item-total">
+          {item.total_minor === null ? "—" : <CurrencyAmount amountMinor={item.total_minor} currency={currency} minorUnits={minorUnits} />}
+        </strong>
+        <div className="receipt-item-actions">
+          <button className="text-button" type="button" onClick={() => setEditing(true)} disabled={busy}>Изменить</button>
+          <button className="text-button danger-text" type="button" onClick={() => onDelete(item.id)} disabled={busy}>Удалить</button>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <form className="receipt-item-edit" onSubmit={save}>
+      <label>Название
+        <input value={name} onChange={(event) => setName(event.target.value)} required />
+      </label>
+      <div className="receipt-item-edit-grid">
+        <label>Количество
+          <input value={quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" required />
+        </label>
+        <label>Ед.
+          <input value={unit} onChange={(event) => setUnit(event.target.value)} />
+        </label>
+        <label>Цена за ед.
+          <input value={unitPrice} onChange={(event) => setUnitPrice(event.target.value)} inputMode="decimal" />
+        </label>
+        <label>Скидка
+          <input value={discount} onChange={(event) => setDiscount(event.target.value)} inputMode="decimal" />
+        </label>
+        <label>Итого
+          <input value={total} onChange={(event) => setTotal(event.target.value)} inputMode="decimal" required />
+        </label>
+        <label>Категория
+          <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required>
+            <option value="">Выберите</option>
+            {categories.filter((category) => category.category_type === "expense").map((category) => (
+              <option key={category.id} value={category.id}>{category.name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="receipt-item-actions">
+        <button className="primary-button" type="submit" disabled={busy}>Сохранить</button>
+        <button className="text-button" type="button" onClick={() => setEditing(false)}>Отмена</button>
+      </div>
+    </form>
   );
 }
