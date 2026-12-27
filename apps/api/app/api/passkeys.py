@@ -76,7 +76,11 @@ def _consume_challenge(
     purpose: str,
     auth_session_id: UUID | None = None,
 ) -> str:
-    record = db.get(WebAuthnChallenge, challenge_id)
+    record = db.scalar(
+        select(WebAuthnChallenge)
+        .where(WebAuthnChallenge.id == challenge_id)
+        .with_for_update()
+    )
     if record is None or record.purpose != purpose:
         raise HTTPException(status_code=400, detail="WebAuthn challenge отсутствует или уже использован.")
 
@@ -125,7 +129,9 @@ def delete_passkey(
     _user: AuthUser = Depends(require_auth),
 ) -> Response:
     credential = db.scalar(
-        select(PasskeyCredential).where(PasskeyCredential.credential_id == credential_id)
+        select(PasskeyCredential)
+        .where(PasskeyCredential.credential_id == credential_id)
+        .with_for_update()
     )
     if credential is None:
         raise HTTPException(status_code=404, detail="Passkey не найден.")
