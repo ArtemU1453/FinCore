@@ -60,6 +60,7 @@ def upgrade() -> None:
             name="ck_transaction_type",
         ),
         sa.CheckConstraint("status IN ('draft', 'posted', 'voided')", name="ck_transaction_status"),
+        sa.CheckConstraint("source IN ('manual', 'receipt', 'import', 'system')", name="ck_transaction_source"),
     )
     op.create_index("ix_transactions_local_date", "transactions", ["local_date"])
     op.create_table(
