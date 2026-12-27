@@ -212,6 +212,135 @@ class ExchangeRateSyncResult(BaseModel):
     latest_rate_date: date | None
 
 
+
+class AttachmentRead(BaseModel):
+    id: UUID
+    file_name: str
+    mime_type: str
+    size_bytes: int
+    sha256: str
+    upload_status: str
+    duplicate_of: UUID | None = None
+    created_at: datetime
+
+
+class ReceiptCreate(BaseModel):
+    attachment_id: UUID
+    merchant: str | None = Field(default=None, max_length=160)
+    receipt_date: datetime | None = None
+    currency_code: str = Field(min_length=3, max_length=3)
+    subtotal_minor: int | None = Field(default=None, ge=0)
+    discount_minor: int = Field(default=0, ge=0)
+    tax_minor: int = Field(default=0, ge=0)
+    total_minor: int = Field(gt=0)
+
+    @field_validator("currency_code")
+    @classmethod
+    def normalize_receipt_currency(cls, value: str) -> str:
+        return value.upper()
+
+    @field_validator("merchant")
+    @classmethod
+    def normalize_merchant(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+
+class ReceiptItemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=240)
+    quantity: Decimal = Field(default=Decimal("1"), gt=0, max_digits=18, decimal_places=6)
+    unit: str | None = Field(default=None, max_length=32)
+    unit_price_minor: int = Field(default=0, ge=0)
+    gross_total_minor: int = Field(ge=0)
+    discount_minor: int = Field(default=0, ge=0)
+    final_total_minor: int = Field(gt=0)
+    category_id: UUID | None = None
+    review_status: Literal["suggested", "approved", "corrected", "uncertain"] = "corrected"
+
+    @field_validator("name")
+    @classmethod
+    def normalize_item_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("name must contain non-whitespace characters")
+        return normalized
+
+
+class ReceiptItemUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=240)
+    quantity: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=6)
+    unit: str | None = Field(default=None, max_length=32)
+    unit_price_minor: int | None = Field(default=None, ge=0)
+    gross_total_minor: int | None = Field(default=None, ge=0)
+    discount_minor: int | None = Field(default=None, ge=0)
+    final_total_minor: int | None = Field(default=None, gt=0)
+    category_id: UUID | None = None
+    review_status: Literal["suggested", "approved", "corrected", "uncertain"] | None = None
+
+
+class ReceiptItemRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    quantity: Decimal
+    unit: str | None
+    unit_price_minor: int
+    gross_total_minor: int
+    discount_minor: int
+    final_total_minor: int
+    category_id: UUID | None
+    confidence: Decimal | None
+    review_status: str
+
+
+class ReceiptRead(BaseModel):
+    id: UUID
+    attachment_id: UUID
+    transaction_id: UUID | None
+    merchant: str | None
+    receipt_date: datetime | None
+    currency_code: str
+    subtotal_minor: int | None
+    discount_minor: int
+    tax_minor: int
+    total_minor: int
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    items: list[ReceiptItemRead]
+
+
+class ReceiptConfirm(BaseModel):
+    account_id: UUID
+    occurred_at: datetime
+    local_date: date
+    time_zone: str = Field(min_length=1, max_length=64)
+
+    @field_validator("time_zone")
+    @classmethod
+    def validate_receipt_time_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("time_zone must be a valid IANA timezone") from exc
+        return value
+
+    @field_validator("occurred_at")
+    @classmethod
+    def receipt_datetime_must_be_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("occurred_at must include a timezone offset")
+        return value
+
+    @model_validator(mode="after")
+    def local_date_must_match_timezone(self) -> "ReceiptConfirm":
+        if self.occurred_at.astimezone(ZoneInfo(self.time_zone)).date() != self.local_date:
+            raise ValueError("local_date must match occurred_at in the supplied time_zone")
+        return self
+
 class BudgetLimitCreate(BaseModel):
     category_id: UUID
     limit_minor: int = Field(gt=0)
