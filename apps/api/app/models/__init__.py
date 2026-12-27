@@ -4,7 +4,6 @@ from app.models.auth import (
     PasskeyCredential,
     WebAuthnChallenge,
 )
-from app.models.sync import IdempotencyRecord
 from app.models.ledger import (
     Account,
     AccountMovement,
@@ -14,6 +13,7 @@ from app.models.ledger import (
     ExchangeRate,
     Transaction,
 )
+from app.models.sync import IdempotencyRecord
 
 __all__ = [
     "AuthSession",
