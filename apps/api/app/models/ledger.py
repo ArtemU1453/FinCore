@@ -318,7 +318,15 @@ class ReceiptItem(Base):
     __tablename__ = "receipt_items"
     __table_args__ = (
         CheckConstraint("quantity > 0", name="ck_receipt_item_quantity_positive"),
+        CheckConstraint(
+            "unit_price_minor IS NULL OR unit_price_minor >= 0",
+            name="ck_receipt_item_unit_price_nonnegative",
+        ),
         CheckConstraint("discount_minor >= 0", name="ck_receipt_item_discount_nonnegative"),
+        CheckConstraint(
+            "confidence IS NULL OR confidence BETWEEN 0 AND 1",
+            name="ck_receipt_item_confidence_range",
+        ),
         CheckConstraint(
             "total_minor IS NULL OR total_minor >= 0",
             name="ck_receipt_item_total_nonnegative",
