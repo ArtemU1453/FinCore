@@ -353,6 +353,8 @@ def export_json(db: Session = Depends(get_db)) -> Response:
                 "rate_date": item.rate_date.isoformat(),
                 "source": item.source,
                 "is_manual_override": item.is_manual_override,
+                "note": item.note,
+                "created_at": item.created_at.isoformat(),
             }
             for item in exchange_rates
         ],
