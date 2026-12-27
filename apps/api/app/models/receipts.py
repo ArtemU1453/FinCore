@@ -51,7 +51,10 @@ class Receipt(Base):
             name="ck_receipt_status",
         ),
         CheckConstraint("total_minor > 0", name="ck_receipt_total_positive"),
-        CheckConstraint("discount_minor >= 0 AND tax_minor >= 0", name="ck_receipt_adjustments_nonnegative"),
+        CheckConstraint(
+            "discount_minor >= 0 AND tax_minor >= 0",
+            name="ck_receipt_adjustments_nonnegative",
+        ),
         UniqueConstraint("attachment_id", name="uq_receipt_attachment"),
         Index("ix_receipts_status_date", "status", "receipt_date"),
     )
@@ -67,8 +70,12 @@ class Receipt(Base):
     receipt_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     currency_code: Mapped[str] = mapped_column(ForeignKey("currencies.code"), nullable=False)
     subtotal_minor: Mapped[int | None] = mapped_column(BigInteger)
-    discount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
-    tax_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    discount_minor: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
+    tax_minor: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     total_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="uploaded")
     recognition_data: Mapped[dict | None] = mapped_column(JSON)
@@ -90,7 +97,8 @@ class ReceiptItem(Base):
     __table_args__ = (
         CheckConstraint("quantity > 0", name="ck_receipt_item_quantity_positive"),
         CheckConstraint(
-            "unit_price_minor >= 0 AND gross_total_minor >= 0 AND discount_minor >= 0 AND final_total_minor > 0",
+            "unit_price_minor >= 0 AND gross_total_minor >= 0 "
+            "AND discount_minor >= 0 AND final_total_minor > 0",
             name="ck_receipt_item_amounts",
         ),
         CheckConstraint(
@@ -111,7 +119,9 @@ class ReceiptItem(Base):
     gross_total_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     discount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     final_total_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    category_id: Mapped[UUID | None] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"))
+    category_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT")
+    )
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
     review_status: Mapped[str] = mapped_column(String(16), nullable=False, default="uncertain")
     created_at: Mapped[datetime] = mapped_column(
