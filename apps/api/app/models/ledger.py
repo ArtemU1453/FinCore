@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Numeric,
+    SmallInteger,
     String,
     Text,
     Uuid,
@@ -29,7 +30,7 @@ class Currency(Base):
     code: Mapped[str] = mapped_column(String(3), primary_key=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     symbol_key: Mapped[str] = mapped_column(String(32), nullable=False)
-    minor_units: Mapped[int] = mapped_column(nullable=False, default=2)
+    minor_units: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=2)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
@@ -68,6 +69,10 @@ class Transaction(Base):
         CheckConstraint(
             "status IN ('draft', 'posted', 'voided')",
             name="ck_transaction_status",
+        ),
+        CheckConstraint(
+            "source IN ('manual', 'receipt', 'import', 'system')",
+            name="ck_transaction_source",
         ),
         Index("ix_transactions_local_date", "local_date"),
     )
