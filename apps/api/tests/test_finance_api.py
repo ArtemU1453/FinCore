@@ -2,7 +2,8 @@ import csv
 import io
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
+from decimal import Decimal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,8 @@ from sqlalchemy.pool import StaticPool
 from app.api.deps import get_db
 from app.db.base import Base
 from app.main import app
-from app.models.ledger import Category, Currency
+from app.models.ledger import Category, Currency, ExchangeRate
+from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
 
 engine = create_engine(
     "sqlite://",
@@ -350,3 +352,144 @@ def test_manual_exports_include_full_transaction_movements_and_allocations() -> 
     allocation_rows = json.loads(exported_row["allocations_json"])
     assert movement_rows[0]["amount_minor"] == -12_345
     assert allocation_rows[0]["category_name"] == "Продукты"
+
+
+
+def test_nbrb_sync_normalizes_scale_and_updates_existing_rates(monkeypatch) -> None:
+    rate_day = date.today().isoformat()
+
+    def fake_fetch_periodicity(periodicity: int) -> list[dict[str, object]]:
+        if periodicity == 1:
+            return [
+                {
+                    "Cur_Abbreviation": "EUR",
+                    "Cur_Scale": 1,
+                    "Cur_OfficialRate": "3.4000",
+                    "Date": f"{rate_day}T00:00:00",
+                },
+                {
+                    "Cur_Abbreviation": "JPY",
+                    "Cur_Scale": 100,
+                    "Cur_OfficialRate": "2.1000",
+                    "Date": f"{rate_day}T00:00:00",
+                },
+            ]
+        return [
+            {
+                "Cur_Abbreviation": "EUR",
+                "Cur_Scale": 1,
+                "Cur_OfficialRate": "3.5000",
+                "Date": f"{rate_day}T00:00:00",
+            },
+            {
+                "Cur_Abbreviation": "USD",
+                "Cur_Scale": 1,
+                "Cur_OfficialRate": "3.0000",
+                "Date": f"{rate_day}T00:00:00",
+            },
+        ]
+
+    monkeypatch.setattr(
+        "app.services.exchange_rates._fetch_periodicity",
+        fake_fetch_periodicity,
+    )
+
+    with TestingSessionLocal() as db:
+        first = sync_nbrb_rates(db)
+        assert first.received == 1
+        assert first.inserted == 1
+        assert first.updated == 0
+        assert first.skipped == 2
+
+        second = sync_nbrb_rates(db)
+        assert second.received == 1
+        assert second.inserted == 0
+        assert second.updated == 1
+
+        stored = db.query(ExchangeRate).filter_by(base_currency="EUR", quote_currency="BYN").all()
+        assert len(stored) == 1
+        assert stored[0].rate == Decimal("3.500000000000")
+
+
+def test_manual_exchange_rate_override_takes_priority_and_keeps_history() -> None:
+    rate_day = date.today()
+    official = ExchangeRate(
+        base_currency="EUR",
+        quote_currency="BYN",
+        rate=Decimal("3.500000000000"),
+        rate_date=datetime.combine(rate_day, time.min, tzinfo=timezone.utc),
+        source="NBRB",
+        is_manual_override=False,
+    )
+    with TestingSessionLocal() as db:
+        db.add(official)
+        db.commit()
+
+    first = client.post(
+        "/api/v1/exchange-rates/overrides",
+        json={
+            "base_currency": "EUR",
+            "rate": "3.750000000000",
+            "rate_date": rate_day.isoformat(),
+            "note": "Исправление по банковской выписке",
+        },
+    )
+    assert first.status_code == 201
+    assert first.json()["is_manual_override"] is True
+    assert first.json()["source"] == "manual"
+
+    second = client.post(
+        "/api/v1/exchange-rates/overrides",
+        json={
+            "base_currency": "EUR",
+            "rate": "3.800000000000",
+            "rate_date": rate_day.isoformat(),
+            "note": "Уточнённый курс",
+        },
+    )
+    assert second.status_code == 201
+
+    response = client.get("/api/v1/exchange-rates", params={"as_of": rate_day.isoformat()})
+    assert response.status_code == 200
+    eur_rate = next(item for item in response.json() if item["base_currency"] == "EUR")
+    assert eur_rate["rate"] == "3.800000000000"
+    assert eur_rate["is_manual_override"] is True
+    assert eur_rate["note"] == "Уточнённый курс"
+
+    with TestingSessionLocal() as db:
+        history = db.query(ExchangeRate).filter_by(base_currency="EUR", quote_currency="BYN").all()
+        assert len(history) == 3
+
+
+def test_effective_exchange_rate_supports_inverse_and_byn_cross_rates() -> None:
+    rate_day = date.today()
+    with TestingSessionLocal() as db:
+        db.add_all(
+            [
+                ExchangeRate(
+                    base_currency="EUR",
+                    quote_currency="BYN",
+                    rate=Decimal("3.600000000000"),
+                    rate_date=datetime.combine(rate_day, time.min, tzinfo=timezone.utc),
+                    source="NBRB",
+                    is_manual_override=False,
+                ),
+                ExchangeRate(
+                    base_currency="USD",
+                    quote_currency="BYN",
+                    rate=Decimal("3.000000000000"),
+                    rate_date=datetime.combine(rate_day, time.min, tzinfo=timezone.utc),
+                    source="NBRB",
+                    is_manual_override=False,
+                ),
+            ]
+        )
+        db.commit()
+
+        inverse = get_effective_rate(db, "BYN", "EUR", rate_day)
+        cross = get_effective_rate(db, "EUR", "USD", rate_day)
+
+    assert inverse is not None
+    assert abs(inverse - (Decimal("1") / Decimal("3.6"))) < Decimal("0.000000000001")
+    assert cross is not None
+    assert abs(cross - Decimal("1.2")) < Decimal("0.000000000001")
