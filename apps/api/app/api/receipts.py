@@ -254,7 +254,10 @@ def update_receipt_item(
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
     if receipt.status in ("posted", "rejected"):
-        raise HTTPException(status_code=409, detail="Проведённый или отклонённый чек нельзя менять.")
+        raise HTTPException(
+            status_code=409,
+            detail="Проведённый или отклонённый чек нельзя менять.",
+        )
     item = db.get(ReceiptItem, item_id)
     if item is None or item.receipt_id != receipt.id:
         raise HTTPException(status_code=404, detail="Позиция чека не найдена.")
