@@ -619,7 +619,9 @@ def test_fx_exchange_posts_two_currencies_and_fee_once_with_idempotency() -> Non
     assert accounts[target_account_id]["balance_minor"] == 137_000
 
     with TestingSessionLocal() as db:
-        allocations = db.query(CategoryAllocation).filter_by(transaction_id=UUID(transaction["id"])).all()
+        allocations = db.query(CategoryAllocation).filter_by(
+            transaction_id=UUID(transaction["id"])
+        ).all()
         assert len(allocations) == 1
         assert allocations[0].direction == "expense"
         assert allocations[0].amount_minor == 100
