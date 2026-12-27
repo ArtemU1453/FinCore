@@ -608,3 +608,18 @@ select { appearance: auto; }
   margin-top: -6px;
   color: #f3d9a1;
 }
+
+
+.account-balance-wrap {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+.account-equivalent {
+  color: var(--muted, #777f73);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.account-equivalent small { font-size: 10px; }
+.account-rate-missing { color: #a17b36; }
