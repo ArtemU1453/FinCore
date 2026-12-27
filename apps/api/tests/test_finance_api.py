@@ -348,6 +348,7 @@ def test_manual_exports_include_full_transaction_movements_and_allocations() -> 
     )
     assert budget_response.status_code == 201
     budget_id = budget_response.json()["id"]
+
     json_response = client.get("/api/v1/export/json")
     assert json_response.status_code == 200
     assert "attachment;" in json_response.headers["content-disposition"]
