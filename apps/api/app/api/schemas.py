@@ -427,6 +427,9 @@ class ReceiptRead(BaseModel):
     ocr_status: str
     ocr_provider: str | None
     ocr_error: str | None
+    ai_model: str | None = None
+    analyzed_at: datetime | None = None
+    recognition_data: dict[str, object] | None = None
     transaction_id: UUID | None
     created_at: datetime
     items: list[ReceiptItemRead]
