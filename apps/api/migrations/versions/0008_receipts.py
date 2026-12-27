@@ -68,7 +68,8 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint(
-            "status IN ('uploaded', 'review_required', 'confirmed', 'posted', 'failed', 'rejected')",
+            "status IN ('uploaded', 'review_required', 'confirmed', "
+            "'posted', 'failed', 'rejected')",
             name="ck_receipt_status",
         ),
         sa.CheckConstraint("total_minor > 0", name="ck_receipt_total_positive"),
