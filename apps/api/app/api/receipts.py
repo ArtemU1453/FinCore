@@ -103,7 +103,8 @@ async def upload_attachment(
         .order_by(Attachment.created_at)
         .limit(1)
     )
-    original_name = PurePath((file.filename or "receipt").replace("\\\\", "/")).stem\n    file_name = f"{original_name[:220]}.{extension}"
+    original_name = PurePath((file.filename or "receipt").replace("\\", "/")).stem
+    file_name = f"{original_name[:220]}.{extension}"
     storage_key = duplicate.storage_key if duplicate else f"{uuid4().hex}.{extension}"
 
     if duplicate is None:
