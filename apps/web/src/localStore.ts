@@ -124,6 +124,13 @@ export async function markPendingAttempt(
   });
 }
 
+export async function clearCache(): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction("cache", "readwrite");
+  transaction.objectStore("cache").clear();
+  await transactionDone(transaction);
+}
+
 export async function clearLocalData(): Promise<void> {
   const database = await openDatabase();
   const transaction = database.transaction(["cache", "pendingTransactions"], "readwrite");
