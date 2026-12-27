@@ -39,6 +39,21 @@ jobs:
 
   backup:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: fincore
+          POSTGRES_USER: fincore
+          POSTGRES_PASSWORD: fincore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fincore -d fincore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Validate backup scripts
@@ -47,3 +62,56 @@ jobs:
         run: docker compose --env-file .env.example --file infra/docker-compose.yml config --quiet
       - name: Build backup utility image
         run: docker build --file infra/backup/Dockerfile --tag fincore-backup-check .
+      - name: Exercise encrypted backup, verification and restore
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/fincore-backups"
+
+          docker run --rm --entrypoint age-keygen \
+            -v "$RUNNER_TEMP:/tmp" fincore-backup-check \
+            -o /tmp/fincore-age-identity.txt
+          RECIPIENT="$(docker run --rm --entrypoint age-keygen \
+            -v "$RUNNER_TEMP:/tmp" fincore-backup-check \
+            -y /tmp/fincore-age-identity.txt)"
+
+          docker run --rm --network host --entrypoint psql \
+            -e PGPASSWORD=fincore_test postgres:17-alpine \
+            -h 127.0.0.1 -U fincore -d fincore -v ON_ERROR_STOP=1 \
+            -c "CREATE TABLE backup_probe (id integer PRIMARY KEY, marker text NOT NULL);" \
+            -c "INSERT INTO backup_probe VALUES (1, 'encrypted-backup-works');"
+
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGDATABASE=fincore -e PGUSER=fincore -e PGPASSWORD=fincore_test \
+            -e BACKUP_DIR=/backups -e BACKUP_AGE_RECIPIENT="$RECIPIENT" \
+            -e BACKUP_RETENTION_DAYS=30 \
+            -v "$RUNNER_TEMP/fincore-backups:/backups" fincore-backup-check
+
+          BACKUP_NAME="$(basename "$(find "$RUNNER_TEMP/fincore-backups" -name '*.dump.age' -print -quit)")"
+          test -n "$BACKUP_NAME"
+
+          docker run --rm --network host \
+            -e BACKUP_AGE_IDENTITY_FILE=/keys/identity.txt \
+            -v "$RUNNER_TEMP/fincore-age-identity.txt:/keys/identity.txt:ro" \
+            -v "$RUNNER_TEMP/fincore-backups:/backups:ro" \
+            --entrypoint /usr/local/bin/verify-postgres-backup \
+            fincore-backup-check "/backups/$BACKUP_NAME"
+
+          docker run --rm --network host -e PGPASSWORD=fincore_test \
+            postgres:17-alpine createdb -h 127.0.0.1 -U fincore fincore_restore_test
+
+          docker run --rm --network host \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 \
+            -e PGDATABASE=fincore_restore_test -e PGUSER=fincore -e PGPASSWORD=fincore_test \
+            -e BACKUP_AGE_IDENTITY_FILE=/keys/identity.txt -e FINCORE_CONFIRM_RESTORE=YES \
+            -v "$RUNNER_TEMP/fincore-age-identity.txt:/keys/identity.txt:ro" \
+            -v "$RUNNER_TEMP/fincore-backups:/backups:ro" \
+            --entrypoint /usr/local/bin/restore-postgres-backup \
+            fincore-backup-check "/backups/$BACKUP_NAME"
+
+          RESTORED_VALUE="$(docker run --rm --network host -e PGPASSWORD=fincore_test \
+            --entrypoint psql postgres:17-alpine \
+            -h 127.0.0.1 -U fincore -d fincore_restore_test -Atqc \
+            "SELECT marker FROM backup_probe WHERE id = 1")"
+          test "$RESTORED_VALUE" = "encrypted-backup-works"
