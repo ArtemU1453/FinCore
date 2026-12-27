@@ -110,7 +110,6 @@ export default function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);\n  const [budgets, setBudgets] = useState<Budget[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [showBudgetForm, setShowBudgetForm] = useState(false);
@@ -155,7 +154,6 @@ export default function App() {
 
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [categoryName, setCategoryName] = useState("");
-  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");\n\n  const [showBudgetForm, setShowBudgetForm] = useState(false);\n  const [budgetName, setBudgetName] = useState("Бюджет на месяц");\n  const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");\n  const [budgetMonth, setBudgetMonth] = useState(() => dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 7));\n  const [budgetStart, setBudgetStart] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetEnd, setBudgetEnd] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetCurrency, setBudgetCurrency] = useState("BYN");\n  const [budgetTotal, setBudgetTotal] = useState("");\n  const [budgetCategoryId, setBudgetCategoryId] = useState("");\n  const [budgetCategoryLimit, setBudgetCategoryLimit] = useState("");
 
   const passkeySupported = useMemo(() => supportsPasskeys(), []);
 
@@ -223,7 +221,6 @@ export default function App() {
       setCurrencies(cachedCurrencies);
       setCategories(cachedCategories);
       setTransactions(cachedTransactions);
-      setExchangeRates(cachedExchangeRates ?? []);\n      setBudgets([]);
       setBudgets(cachedBudgets ?? []);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
@@ -459,7 +456,6 @@ export default function App() {
     });
   }
 
-  function handleCreateBudget(event: FormEvent<HTMLFormElement>) {\n    event.preventDefault();\n    void runAction(async () => {\n      if (!navigator.onLine) throw new Error("Создание бюджета требует подключения к серверу.");\n      const bounds = budgetPeriodType === "monthly" ? monthBounds(budgetMonth) : { start: budgetStart, end: budgetEnd };\n      if (!bounds.start || !bounds.end || bounds.end < bounds.start) throw new Error("Проверьте даты бюджета.");\n      const currency = currencyFor(budgetCurrency);\n      if (!currency) throw new Error("Выберите валюту бюджета.");\n      const total = budgetTotal.trim() ? parseAmount(budgetTotal, currency.minor_units) : undefined;\n      if (total === undefined && !budgetCategoryLimit.trim()) throw new Error("Укажите общий лимит или лимит категории.");\n      const limits = budgetCategoryLimit.trim() ? [{ category_id: budgetCategoryId, limit_minor: parseAmount(budgetCategoryLimit, currency.minor_units) }] : [];\n      if (limits.length && !budgetCategoryId) throw new Error("Выберите категорию для лимита.");\n      if (total !== undefined && limits.reduce((sum, item) => sum + item.limit_minor, 0) > total) throw new Error("Лимит категории не может превышать общий бюджет.");\n      await api.createBudget({ name: budgetName, period_type: budgetPeriodType, start_date: bounds.start, end_date: bounds.end, currency_code: budgetCurrency, total_limit_minor: total, limits });\n      setBudgets(await api.budgets());\n      setShowBudgetForm(false);\n      setBudgetTotal("");\n      setBudgetCategoryLimit("");\n    });\n  }\n\n  function handleArchiveBudget(budgetId: string) {\n    void runAction(async () => {\n      if (!navigator.onLine) throw new Error("Архивация бюджета требует подключения к серверу.");\n      await api.archiveBudget(budgetId);\n      setBudgets(await api.budgets());\n    });\n  }\n\n  function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runAction(async () => {
       const currency = currencyFor(accountCurrency);
