@@ -4,15 +4,15 @@ services:
     container_name: fincore-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-fincore}
-      POSTGRES_USER: ${POSTGRES_USER:-fincore}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fincore_dev_only}
+      POSTGRES_DB: \${POSTGRES_DB:-fincore}
+      POSTGRES_USER: \${POSTGRES_USER:-fincore}
+      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD:-fincore_dev_only}
     ports:
       - "5432:5432"
     volumes:
       - fincore-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fincore} -d ${POSTGRES_DB:-fincore}"]
+      test: ["CMD-SHELL", "pg_isready -U \${POSTGRES_USER:-fincore} -d \${POSTGRES_DB:-fincore}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -25,13 +25,19 @@ services:
     environment:
       PGHOST: db
       PGPORT: 5432
-      PGDATABASE: ${POSTGRES_DB:-fincore}
-      PGUSER: ${POSTGRES_USER:-fincore}
-      PGPASSWORD: ${POSTGRES_PASSWORD:-fincore_dev_only}
+      PGDATABASE: \${POSTGRES_DB:-fincore}
+      PGUSER: \${POSTGRES_USER:-fincore}
+      PGPASSWORD: \${POSTGRES_PASSWORD:-fincore_dev_only}
       BACKUP_DIR: /backups
       ATTACHMENTS_DIR: /attachments
-      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
-      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_AGE_RECIPIENT: \${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_RETENTION_DAYS: \${BACKUP_RETENTION_DAYS:-30}
+      FINCORE_STORAGE_BACKEND: \${FINCORE_STORAGE_BACKEND:-local}
+      FINCORE_S3_BUCKET: \${FINCORE_S3_BUCKET:-}
+      FINCORE_S3_ENDPOINT_URL: \${FINCORE_S3_ENDPOINT_URL:-}
+      FINCORE_S3_REGION: \${FINCORE_S3_REGION:-eu-central-1}
+      FINCORE_S3_ACCESS_KEY: \${FINCORE_S3_ACCESS_KEY:-}
+      FINCORE_S3_SECRET_KEY: \${FINCORE_S3_SECRET_KEY:-}
     volumes:
       - ../backups:/backups
       - ../var/fincore-files:/attachments
