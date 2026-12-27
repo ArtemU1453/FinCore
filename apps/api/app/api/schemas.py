@@ -239,6 +239,13 @@ class ReceiptCreate(BaseModel):
     def normalize_receipt_currency(cls, value: str) -> str:
         return value.upper()
 
+    @field_validator("receipt_date")
+    @classmethod
+    def receipt_datetime_must_be_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("receipt_date must include a timezone offset")
+        return value
+
     @field_validator("merchant")
     @classmethod
     def normalize_merchant(cls, value: str | None) -> str | None:
