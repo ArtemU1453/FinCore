@@ -62,7 +62,6 @@ from app.models.ledger import (
     ExchangeRate,
     Receipt,
     ReceiptItem,
-    ReceiptItemCategoryRule,
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
