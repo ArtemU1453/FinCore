@@ -134,6 +134,24 @@ def test_transfer_moves_money_without_changing_combined_balance() -> None:
     assert sum(balances.values()) == 125_000
 
 
+def test_transaction_rejects_local_date_timezone_mismatch() -> None:
+    account_id = create_account()
+    response = client.post(
+        "/api/v1/transactions",
+        json={
+            "transaction_type": "expense",
+            "account_id": account_id,
+            "amount_minor": 100,
+            "currency_code": "BYN",
+            "category_id": str(uuid4()),
+            "occurred_at": "2026-12-27T23:30:00+00:00",
+            "local_date": "2026-12-27",
+            "time_zone": "Europe/Minsk",
+        },
+    )
+    assert response.status_code == 422
+
+
 def test_transaction_rejects_mismatched_account_currency() -> None:
     account_id = create_account()
     response = client.post(
