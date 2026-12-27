@@ -140,6 +140,7 @@ class TransactionRead(BaseModel):
     id: UUID
     transaction_type: str
     status: str
+    source: str
     occurred_at: datetime
     local_date: date
     time_zone: str
