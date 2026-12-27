@@ -210,7 +210,7 @@ def verify_registration(
             public_key=bytes_to_base64url(verification.credential_public_key),
             sign_count=verification.sign_count,
             transports=transports if isinstance(transports, list) else [],
-            device_type=str(verification.credential_device_type),
+            device_type=verification.credential_device_type.value,
             backed_up=verification.credential_backed_up,
             name=payload.name.strip() or "Мой Passkey",
         )
