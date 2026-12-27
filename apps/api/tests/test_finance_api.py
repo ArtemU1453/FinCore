@@ -291,3 +291,44 @@ def test_idempotency_key_cannot_be_reused_for_different_payload() -> None:
     payload["amount_minor"] = 2_000
     response = client.post("/api/v1/transactions", headers=headers, json=payload)
     assert response.status_code == 409
+
+
+
+def test_json_and_csv_exports_include_financial_records() -> None:
+    account_id = create_account()
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(Category(id=category_id, name="Кафе", category_type="expense"))
+        db.commit()
+
+    payload = {
+        "transaction_type": "expense",
+        "account_id": account_id,
+        "amount_minor": 3_200,
+        "currency_code": "BYN",
+        "category_id": str(category_id),
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "local_date": date.today().isoformat(),
+        "time_zone": "Europe/Minsk",
+        "description": "Обед",
+    }
+    created = client.post(
+        "/api/v1/transactions",
+        headers={"Idempotency-Key": "export-test-operation-00001"},
+        json=payload,
+    )
+    assert created.status_code == 201
+
+    json_response = client.get("/api/v1/export/json")
+    assert json_response.status_code == 200
+    export_data = json_response.json()
+    assert export_data["format"] == "fincore-export"
+    assert export_data["base_currency"] == "BYN"
+    assert len(export_data["transactions"]) == 1
+    assert export_data["transactions"][0]["movements"][0]["amount_minor"] == -3_200
+    assert "auth_sessions" not in export_data
+
+    csv_response = client.get("/api/v1/export/transactions.csv")
+    assert csv_response.status_code == 200
+    assert "Обед" in csv_response.text
+    assert "-3200" in csv_response.text
