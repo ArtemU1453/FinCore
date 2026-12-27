@@ -413,9 +413,7 @@ export default function App() {
   function handleSyncRates() {
     void runAction(async () => {
       const summary = await api.syncExchangeRates();
-      const nextRates = await api.exchangeRates();
-      setExchangeRates(nextRates);
-      await setCache("exchangeRates", nextRates);
+      await loadDashboard();
       setRateSyncMessage(
         `НБРБ: добавлено ${summary.inserted}, обновлено ${summary.updated}. Дата курса: ${summary.latest_rate_date ?? "нет данных"}.`,
       );
@@ -436,9 +434,7 @@ export default function App() {
         rate_date: rateDate,
         note: rateNote.trim() || undefined,
       });
-      const nextRates = await api.exchangeRates();
-      setExchangeRates(nextRates);
-      await setCache("exchangeRates", nextRates);
+      await loadDashboard();
       setRateValue("");
       setRateNote("");
       setRateSyncMessage(`Ручной курс ${rateCurrency}/BYN сохранён с ${dateLabel(rateDate)}.`);
