@@ -63,7 +63,10 @@ class Transaction(Base):
     __tablename__ = "transactions"
     __table_args__ = (
         CheckConstraint(
-            "transaction_type IN ('income', 'expense', 'transfer', 'fx_exchange', 'refund', 'adjustment')",
+            (
+                "transaction_type IN ("
+                "'income', 'expense', 'transfer', 'fx_exchange', 'refund', 'adjustment')"
+            ),
             name="ck_transaction_type",
         ),
         CheckConstraint(
