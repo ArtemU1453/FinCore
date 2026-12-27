@@ -337,6 +337,10 @@ class ReceiptItem(Base):
             name="ck_receipt_item_total_nonnegative",
         ),
         CheckConstraint("position >= 0", name="ck_receipt_item_position_nonnegative"),
+        CheckConstraint(
+            "category_source IS NULL OR category_source IN ('ai', 'user', 'rule')",
+            name="ck_receipt_item_category_source",
+        ),
         Index("ix_receipt_items_receipt_position", "receipt_id", "position"),
     )
 
