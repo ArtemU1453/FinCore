@@ -458,6 +458,7 @@ export default function App() {
     });
   }
 
+  function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runAction(async () => {
       const currency = currencyFor(accountCurrency);
