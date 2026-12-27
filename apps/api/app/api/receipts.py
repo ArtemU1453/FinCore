@@ -213,7 +213,10 @@ def add_receipt_item(
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
     if receipt.status in ("posted", "rejected"):
-        raise HTTPException(status_code=409, detail="Проведённый или отклонённый чек нельзя менять.")
+        raise HTTPException(
+            status_code=409,
+            detail="Проведённый или отклонённый чек нельзя менять.",
+        )
     if payload.category_id is not None:
         category = db.get(Category, payload.category_id)
         if category is None or not category.is_active or category.category_type != "expense":
@@ -290,7 +293,10 @@ def confirm_receipt(
     if receipt.status == "rejected":
         raise HTTPException(status_code=409, detail="Отклонённый чек нельзя провести.")
     if not receipt.items:
-        raise HTTPException(status_code=422, detail="Добавьте товарные позиции перед подтверждением.")
+        raise HTTPException(
+            status_code=422,
+            detail="Добавьте товарные позиции перед подтверждением.",
+        )
     if sum(item.final_total_minor for item in receipt.items) != receipt.total_minor:
         raise HTTPException(
             status_code=422,
@@ -304,7 +310,10 @@ def confirm_receipt(
             )
         category = db.get(Category, item.category_id)
         if category is None or not category.is_active or category.category_type != "expense":
-            raise HTTPException(status_code=422, detail="В одной из позиций указана недоступная категория.")
+            raise HTTPException(
+                status_code=422,
+                detail="В одной из позиций указана недоступная категория.",
+            )
 
     account = db.get(Account, payload.account_id)
     if account is None or not account.is_active:
