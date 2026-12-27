@@ -1574,7 +1574,7 @@ def analyze_uploaded_receipt(
         started_at = receipt.analysis_started_at
         if started_at is not None and started_at.tzinfo is None:
             started_at = started_at.replace(tzinfo=timezone.utc)
-        if started_at is not None and (
+        if started_at is None or (
             datetime.now(timezone.utc) - started_at
         ).total_seconds() < 600:
             raise HTTPException(status_code=409, detail="Распознавание этого чека уже выполняется.")
@@ -1653,6 +1653,8 @@ def analyze_uploaded_receipt(
                 if currency is not None
                 else None
             )
+            if total_minor == 0:
+                total_minor = None
         except (ValueError, ArithmeticError):
             total_minor = None
             warnings.append("Не удалось безопасно преобразовать итоговую сумму чека.")
@@ -1715,8 +1717,11 @@ def analyze_uploaded_receipt(
                 except ValueError:
                     warnings.append(f"Позиция {position + 1}: категория не распознана.")
 
-            confidence = Decimal(str(raw_item.get("confidence", 0)))
-            if not confidence.is_finite() or confidence < 0 or confidence > 1:
+            try:
+                confidence = Decimal(str(raw_item.get("confidence", 0)))
+                if not confidence.is_finite() or confidence < 0 or confidence > 1:
+                    raise ValueError
+            except (ValueError, ArithmeticError):
                 confidence = None
                 warnings.append(f"Позиция {position + 1}: оценка уверенности некорректна.")
 
