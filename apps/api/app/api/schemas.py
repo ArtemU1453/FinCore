@@ -162,3 +162,38 @@ class ExchangeRateSyncResult(BaseModel):
     updated: int
     skipped: int
     latest_rate_date: date | None
+
+
+class ForeignExchangeCreate(BaseModel):
+    account_id: UUID
+    target_account_id: UUID
+    source_amount_minor: int = Field(gt=0)
+    target_amount_minor: int = Field(gt=0)
+    fee_minor: int = Field(default=0, ge=0)
+    rate: Decimal = Field(gt=0, max_digits=24, decimal_places=12)
+    occurred_at: datetime
+    local_date: date
+    time_zone: str = Field(min_length=1, max_length=64)
+    description: str | None = Field(default=None, max_length=240)
+
+    @field_validator("time_zone")
+    @classmethod
+    def validate_time_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("time_zone must be a valid IANA timezone") from exc
+        return value
+
+    @field_validator("occurred_at")
+    @classmethod
+    def occurred_at_must_be_timezone_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("occurred_at must include a timezone offset")
+        return value
+
+    @model_validator(mode="after")
+    def local_date_must_match_timezone(self) -> "ForeignExchangeCreate":
+        if self.occurred_at.astimezone(ZoneInfo(self.time_zone)).date() != self.local_date:
+            raise ValueError("local_date must match occurred_at in the supplied time_zone")
+        return self
