@@ -328,6 +328,24 @@ def test_manual_exports_include_full_transaction_movements_and_allocations() -> 
     assert transaction_response.status_code == 201
     transaction_id = transaction_response.json()["id"]
 
+    today = date.fromisoformat(local_date)
+    month_start = today.replace(day=1)
+    month_end = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    budget_response = client.post(
+        "/api/v1/budgets",
+        json={
+            "name": "Экспортируемый бюджет",
+            "period_type": "monthly",
+            "start_date": month_start.isoformat(),
+            "end_date": month_end.isoformat(),
+            "currency_code": "BYN",
+            "total_limit_minor": 50_000,
+            "limits": [{"category_id": str(category_id), "limit_minor": 20_000}],
+        },
+    )
+    assert budget_response.status_code == 201
+    budget_id = budget_response.json()["id"]
+
     json_response = client.get("/api/v1/export/json")
     assert json_response.status_code == 200
     assert "attachment;" in json_response.headers["content-disposition"]
@@ -336,6 +354,9 @@ def test_manual_exports_include_full_transaction_movements_and_allocations() -> 
     assert backup["schema_version"] == 1
     assert backup["base_currency_code"] == "BYN"
     assert any(account["id"] == account_id for account in backup["accounts"])
+    exported_budget = next(item for item in backup["budgets"] if item["id"] == budget_id)
+    assert exported_budget["total_limit_minor"] == 50_000
+    assert exported_budget["limits"][0]["category_name"] == "Продукты"
     exported_transaction = next(
         item for item in backup["transactions"] if item["id"] == transaction_id
     )
