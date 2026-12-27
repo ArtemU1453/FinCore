@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -14,8 +14,10 @@ import {
 } from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
-type View = "overview" | "transactions" | "settings";
+type View = "overview" | "transactions" | "budgets" | "settings";
 type TransactionType = "income" | "expense" | "transfer" | "exchange";
+
+type BudgetLineDraft = { categoryId: string; amount: string };
 
 function parseAmount(value: string, minorUnits: number, allowNegative = false): number {
   const normalized = value.trim().replace(/\s/g, "").replace(",", ".");
@@ -63,6 +65,16 @@ function dateInTimeZone(timeZone: string, now = new Date()): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+function monthRange(value: string): { start: string; end: string } {
+  const [year, month] = value.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const monthText = String(month).padStart(2, "0");
+  return {
+    start: `${year}-${monthText}-01`,
+    end: `${year}-${monthText}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
 function rateLabel(value: string): string {
   return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 }).format(Number(value));
 }
@@ -100,6 +112,16 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [showBudgetForm, setShowBudgetForm] = useState(false);
+  const [budgetName, setBudgetName] = useState("");
+  const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");
+  const [budgetMonth, setBudgetMonth] = useState(() => dateInTimeZone("Europe/Minsk").slice(0, 7));
+  const [budgetStartDate, setBudgetStartDate] = useState(() => monthRange(dateInTimeZone("Europe/Minsk").slice(0, 7)).start);
+  const [budgetEndDate, setBudgetEndDate] = useState(() => monthRange(dateInTimeZone("Europe/Minsk").slice(0, 7)).end);
+  const [budgetCurrency, setBudgetCurrency] = useState("BYN");
+  const [budgetTotalLimit, setBudgetTotalLimit] = useState("");
+  const [budgetLines, setBudgetLines] = useState<BudgetLineDraft[]>([{ categoryId: "", amount: "" }]);
   const [rateSyncMessage, setRateSyncMessage] = useState("");
   const [rateCurrency, setRateCurrency] = useState("EUR");
   const [rateValue, setRateValue] = useState("");
@@ -152,7 +174,7 @@ export default function App() {
 
   async function loadDashboard() {
     try {
-      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates] =
+      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets] =
         await Promise.all([
           api.accounts(),
           api.currencies(),
@@ -160,12 +182,14 @@ export default function App() {
           api.transactions(),
           api.passkeys(),
           api.exchangeRates(),
+          api.budgets(),
         ]);
       setAccounts(nextAccounts);
       setCurrencies(nextCurrencies);
       setCategories(nextCategories);
       setTransactions(nextTransactions);
       setExchangeRates(nextExchangeRates);
+      setBudgets(nextBudgets);
       setPasskeys(nextPasskeys);
       await Promise.all([
         setCache("accounts", nextAccounts),
@@ -173,6 +197,7 @@ export default function App() {
         setCache("categories", nextCategories),
         setCache("transactions", nextTransactions),
         setCache("exchangeRates", nextExchangeRates),
+        setCache("budgets", nextBudgets),
       ]);
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
@@ -182,13 +207,14 @@ export default function App() {
         await clearCache();
         throw reason;
       }
-      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates] =
+      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets] =
         await Promise.all([
           getCache("accounts"),
           getCache("currencies"),
           getCache("categories"),
           getCache("transactions"),
           getCache("exchangeRates"),
+          getCache("budgets"),
         ]);
       if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
         throw reason;
@@ -198,6 +224,7 @@ export default function App() {
       setCategories(cachedCategories);
       setTransactions(cachedTransactions);
       setExchangeRates(cachedExchangeRates ?? []);
+      setBudgets(cachedBudgets ?? []);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
     }
