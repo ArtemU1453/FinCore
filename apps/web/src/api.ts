@@ -234,9 +234,6 @@ async function downloadExport(format: "json" | "csv"): Promise<{ blob: Blob; fil
 }
 
 export const api = {
-  budgets: () => request<Budget[]>("/budgets"),
-  createBudget: (payload: BudgetPayload) => request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),
-  archiveBudget: (budgetId: string) => request<void>(`/budgets/${encodeURIComponent(budgetId)}`, { method: "DELETE" }),
   downloadExport,
   exchangeRates: (asOf?: string) =>
     request<ExchangeRate[]>(`/exchange-rates${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ""}`),
