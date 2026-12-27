@@ -560,3 +560,45 @@ select { appearance: auto; }
     grid-template-columns: 1fr;
   }
 }
+
+
+.rate-list {
+  display: grid;
+  gap: 0;
+  margin-top: 12px;
+}
+.rate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border, #e8ebe5);
+}
+.rate-row:last-child { border-bottom: 0; }
+.rate-meta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.rate-meta strong { font-size: 14px; }
+.rate-meta span, .rate-meta small {
+  color: var(--muted, #777f73);
+  font-size: 11px;
+}
+.rate-meta small { overflow-wrap: anywhere; }
+.rate-value {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.rate-override {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border, #e8ebe5);
+}
+.success-note {
+  margin: 12px 0;
+  color: #527a3e;
+  font-size: 12px;
+}
