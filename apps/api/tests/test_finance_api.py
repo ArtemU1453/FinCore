@@ -19,8 +19,16 @@ from sqlalchemy.pool import StaticPool
 from app.api.deps import get_db
 from app.db.base import Base
 from app.main import app
-from app.models.ledger import Account, Category, CategoryAllocation, Currency, ExchangeRate
+from app.models.ledger import (
+    Account,
+    Category,
+    CategoryAllocation,
+    Currency,
+    ExchangeRate,
+    ReceiptItemCategoryRule,
+)
 from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
+from app.services.receipt_learning import find_receipt_category_rule
 
 engine = create_engine(
     "sqlite://",
@@ -1226,3 +1234,78 @@ def test_s3_storage_requires_bucket(monkeypatch) -> None:
     monkeypatch.delenv("FINCORE_S3_BUCKET", raising=False)
     with pytest.raises(RuntimeError, match="FINCORE_S3_BUCKET"):
         receipt_storage.read_receipt_file("0" * 32 + ".pdf")
+
+
+def test_receipt_category_correction_is_learned_and_scoped_to_merchant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
+    upload = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("receipt.jpg", b"\\xff\\xd8\\xffimage-data", "image/jpeg")},
+    )
+    assert upload.status_code == 201
+    receipt_id = upload.json()["id"]
+    merchant = "Супермаркет У дома"
+    updated = client.patch(
+        f"/api/v1/receipts/{receipt_id}",
+        json={"merchant_name": merchant},
+    )
+    assert updated.status_code == 200
+
+    first_category_id = uuid4()
+    corrected_category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add_all(
+            [
+                Category(
+                    id=first_category_id,
+                    name="Продукты",
+                    category_type="expense",
+                ),
+                Category(
+                    id=corrected_category_id,
+                    name="Бытовая химия",
+                    category_type="expense",
+                ),
+            ]
+        )
+        db.commit()
+
+    created = client.post(
+        f"/api/v1/receipts/{receipt_id}/items",
+        json={"name": "Средство для посуды", "category_id": str(first_category_id)},
+    )
+    assert created.status_code == 200
+    item_id = created.json()["items"][0]["id"]
+    assert created.json()["items"][0]["category_source"] == "user"
+
+    corrected = client.patch(
+        f"/api/v1/receipts/{receipt_id}/items/{item_id}",
+        json={"category_id": str(corrected_category_id)},
+    )
+    assert corrected.status_code == 200
+    assert corrected.json()["items"][0]["category_source"] == "user"
+
+    with TestingSessionLocal() as db:
+        rule = db.query(ReceiptItemCategoryRule).one()
+        assert rule.name_key == "средство для посуды"
+        assert rule.merchant_key == "супермаркет у дома"
+        assert rule.category_id == corrected_category_id
+        assert rule.confirmation_count == 1
+
+        match = find_receipt_category_rule(
+            db,
+            item_name="  СРЕДСТВО   ДЛЯ ПОСУДЫ ",
+            merchant_name="СУПЕРМАРКЕТ У ДОМА",
+        )
+        assert match is not None
+        assert match.category_id == corrected_category_id
+
+        other_merchant_match = find_receipt_category_rule(
+            db,
+            item_name="Средство для посуды",
+            merchant_name="Другой магазин",
+        )
+        assert other_merchant_match is None
