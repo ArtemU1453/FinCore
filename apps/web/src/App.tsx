@@ -223,6 +223,7 @@ export default function App() {
       setCurrencies(cachedCurrencies);
       setCategories(cachedCategories);
       setTransactions(cachedTransactions);
+      setExchangeRates(cachedExchangeRates ?? []);
       setBudgets(cachedBudgets ?? []);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
