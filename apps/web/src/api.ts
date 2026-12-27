@@ -72,6 +72,7 @@ export type Analytics = {
 
 export type ReceiptItem = {
   id: string;
+  version: number;
   position: number;
   name: string;
   quantity: string | number;
@@ -86,6 +87,7 @@ export type ReceiptItem = {
 
 export type Receipt = {
   id: string;
+  version: number;
   attachment_id: string;
   original_filename: string;
   content_type: string;
@@ -366,38 +368,43 @@ export const api = {
     form.append("file", file);
     return request<Receipt>("/receipts/upload", { method: "POST", body: form });
   },
-  updateReceipt: (receiptId: string, payload: ReceiptUpdatePayload) =>
+  updateReceipt: (receiptId: string, payload: ReceiptUpdatePayload, expectedVersion: number) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}`, {
       method: "PATCH",
+      headers: { "If-Match": String(expectedVersion) },
       body: JSON.stringify(payload),
     }),
-  addReceiptItem: (receiptId: string, payload: ReceiptItemPayload) =>
+  addReceiptItem: (receiptId: string, payload: ReceiptItemPayload, expectedVersion: number) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/items`, {
       method: "POST",
+      headers: { "If-Match": String(expectedVersion) },
       body: JSON.stringify(payload),
     }),
   updateReceiptItem: (
     receiptId: string,
     itemId: string,
     payload: ReceiptItemUpdatePayload,
+    expectedVersion: number,
   ) =>
     request<Receipt>(
       `/receipts/${encodeURIComponent(receiptId)}/items/${encodeURIComponent(itemId)}`,
-      { method: "PATCH", body: JSON.stringify(payload) },
+      { method: "PATCH", headers: { "If-Match": String(expectedVersion) }, body: JSON.stringify(payload) },
     ),
-  deleteReceiptItem: (receiptId: string, itemId: string) =>
+  deleteReceiptItem: (receiptId: string, itemId: string, expectedVersion: number) =>
     request<void>(
       `/receipts/${encodeURIComponent(receiptId)}/items/${encodeURIComponent(itemId)}`,
-      { method: "DELETE" },
+      { method: "DELETE", headers: { "If-Match": String(expectedVersion) } },
     ),
-  confirmReceipt: (receiptId: string, accountId: string) =>
+  confirmReceipt: (receiptId: string, accountId: string, expectedVersion: number) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/confirm`, {
       method: "POST",
+      headers: { "If-Match": String(expectedVersion) },
       body: JSON.stringify({ account_id: accountId, reviewed: true }),
     }),
-  rejectReceipt: (receiptId: string) =>
+  rejectReceipt: (receiptId: string, expectedVersion: number) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/reject`, {
       method: "POST",
+      headers: { "If-Match": String(expectedVersion) },
     }),
   budgets: () => request<Budget[]>("/budgets"),
   createBudget: (payload: BudgetCreatePayload) =>
