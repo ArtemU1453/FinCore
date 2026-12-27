@@ -1,1 +1,0 @@
-0 2 * * * /usr/local/bin/fincore-backup >> /var/log/fincore-backup.log 2>&1
