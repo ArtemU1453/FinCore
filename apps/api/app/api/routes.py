@@ -2,6 +2,8 @@ import csv
 import hashlib
 import io
 import json
+import tempfile
+import zipfile
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
@@ -19,7 +21,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -744,6 +746,11 @@ def export_json(db: Session = Depends(get_db)) -> Response:
         )
         .order_by(Transaction.occurred_at, Transaction.created_at, Transaction.id)
     ).all()
+    receipts = db.scalars(
+        select(Receipt)
+        .options(selectinload(Receipt.attachment), selectinload(Receipt.items))
+        .order_by(Receipt.created_at, Receipt.id)
+    ).all()
 
     account_names = {account.id: account.name for account in accounts}
     category_names = {category.id: category.name for category in categories}
@@ -810,6 +817,52 @@ def export_json(db: Session = Depends(get_db)) -> Response:
             }
             for item in budgets
         ],
+        "receipts": [
+            {
+                "id": str(item.id),
+                "attachment_id": str(item.attachment_id),
+                "original_filename": item.attachment.original_filename,
+                "content_type": item.attachment.content_type,
+                "size_bytes": item.attachment.size_bytes,
+                "sha256": item.attachment.sha256,
+                "archive_path": f"receipts/{item.id}/{item.attachment.original_filename}",
+                "merchant_name": item.merchant_name,
+                "purchased_at": item.purchased_at.isoformat() if item.purchased_at else None,
+                "local_date": item.local_date.isoformat() if item.local_date else None,
+                "time_zone": item.time_zone,
+                "currency_code": item.currency_code,
+                "total_minor": item.total_minor,
+                "status": item.status,
+                "ocr_status": item.ocr_status,
+                "ocr_provider": item.ocr_provider,
+                "ocr_error": item.ocr_error,
+                "transaction_id": str(item.transaction_id) if item.transaction_id else None,
+                "created_at": item.created_at.isoformat(),
+                "version": item.version,
+                "items": [
+                    {
+                        "id": str(receipt_item.id),
+                        "position": receipt_item.position,
+                        "name": receipt_item.name,
+                        "quantity": str(receipt_item.quantity),
+                        "unit": receipt_item.unit,
+                        "unit_price_minor": receipt_item.unit_price_minor,
+                        "discount_minor": receipt_item.discount_minor,
+                        "total_minor": receipt_item.total_minor,
+                        "category_id": (
+                            str(receipt_item.category_id) if receipt_item.category_id else None
+                        ),
+                        "confidence": (
+                            str(receipt_item.confidence)
+                            if receipt_item.confidence is not None
+                            else None
+                        ),
+                    }
+                    for receipt_item in item.items
+                ],
+            }
+            for item in receipts
+        ],
         "exchange_rates": [
             {
                 "id": str(item.id),
@@ -873,6 +926,60 @@ def export_json(db: Session = Depends(get_db)) -> Response:
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2),
         media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+
+
+@router.get("/export/archive.zip")
+def export_archive(db: Session = Depends(get_db)) -> StreamingResponse:
+    receipts = db.scalars(
+        select(Receipt)
+        .options(selectinload(Receipt.attachment))
+        .order_by(Receipt.created_at, Receipt.id)
+    ).all()
+    json_export = export_json(db)
+    archive = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024, mode="w+b")
+    try:
+        with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("fincore-backup.json", json_export.body)
+            for receipt in receipts:
+                attachment = receipt.attachment
+                if attachment is None:
+                    raise HTTPException(status_code=409, detail="У чека отсутствует файл.")
+                try:
+                    path = resolve_receipt_file(attachment.storage_key)
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail="Файл чека недоступен.") from exc
+                if not path.is_file():
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Оригинал чека {receipt.id} отсутствует в хранилище.",
+                    )
+                archive_path = (
+                    f"receipts/{receipt.id}/{attachment.original_filename}"
+                )
+                bundle.write(path, archive_path)
+        archive.seek(0)
+    except Exception:
+        archive.close()
+        raise
+
+    def stream_archive():
+        try:
+            while chunk := archive.read(1024 * 1024):
+                yield chunk
+        finally:
+            archive.close()
+
+    filename = f"fincore-archive-{datetime.now(timezone.utc):%Y%m%d}.zip"
+    return StreamingResponse(
+        stream_archive(),
+        media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
