@@ -124,6 +124,33 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  passkeyRegistrationOptions: () =>
+    request<{ challenge_id: string; options: PublicKeyCredentialCreationOptionsJSON }>(
+      "/auth/passkeys/registration/options",
+      { method: "POST" },
+    ),
+  verifyPasskeyRegistration: (payload: {
+    challenge_id: string;
+    name: string;
+    credential: Record<string, unknown>;
+  }) =>
+    request<{ registered: boolean; credential_id: string }>("/auth/passkeys/registration/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  passkeyAuthenticationOptions: () =>
+    request<{ challenge_id: string; options: PublicKeyCredentialRequestOptionsJSON }>(
+      "/auth/passkeys/authentication/options",
+      { method: "POST" },
+    ),
+  verifyPasskeyAuthentication: (payload: {
+    challenge_id: string;
+    credential: Record<string, unknown>;
+  }) =>
+    request<{ authenticated: boolean }>("/auth/passkeys/authentication/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   passkeys: () =>
     request<Array<{
       credential_id: string;
