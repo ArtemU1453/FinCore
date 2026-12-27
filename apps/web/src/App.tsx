@@ -371,6 +371,140 @@ export default function App() {
     });
   }
 
+  function handleSelectReceipt(receipt: Receipt) {
+    setSelectedReceiptId(receipt.id);
+    setReceiptMerchant(receipt.merchant_name ?? "");
+    setReceiptDate(
+      receipt.purchased_at
+        ? toLocalDateTimeInput(receipt.purchased_at)
+        : toLocalDateTimeInput(new Date().toISOString()),
+    );
+    const currencyCode = receipt.currency_code ?? "BYN";
+    setReceiptCurrency(currencyCode);
+    setReceiptTotal(
+      receipt.total_minor !== null
+        ? amountInputFromMinor(
+            receipt.total_minor,
+            currencyFor(currencyCode)?.minor_units ?? 2,
+          )
+        : "",
+    );
+    setReceiptAccountId(
+      accounts.find((account) => account.currency_code === currencyCode)?.id ?? "",
+    );
+    setReceiptItemCategoryId(
+      categories.find((category) => category.category_type === "expense")?.id ?? "",
+    );
+  }
+
+  async function refreshReceiptList(): Promise<Receipt[]> {
+    const nextReceipts = await api.receipts();
+    setReceipts(nextReceipts);
+    await setCache("receipts", nextReceipts);
+    return nextReceipts;
+  }
+
+  function handleReceiptUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    void runAction(async () => {
+      const created = await api.uploadReceipt(file);
+      await refreshReceiptList();
+      handleSelectReceipt(created);
+      setView("receipts");
+    });
+  }
+
+  function handleSaveReceiptDetails(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      const currency = currencyFor(receiptCurrency);
+      if (!currency) throw new Error("Выберите валюту чека.");
+      const purchasedAt = new Date(receiptDate);
+      if (Number.isNaN(purchasedAt.getTime())) {
+        throw new Error("Укажите корректные дату и время покупки.");
+      }
+      const { localDate, timeZone } = localDateAndZone(purchasedAt);
+      const payload: ReceiptUpdatePayload = {
+        merchant_name: receiptMerchant.trim() || null,
+        purchased_at: purchasedAt.toISOString(),
+        local_date: localDate,
+        time_zone: timeZone,
+        currency_code: receiptCurrency,
+        total_minor: parseAmount(receiptTotal, currency.minor_units),
+      };
+      await api.updateReceipt(selectedReceiptId, payload);
+      await refreshReceiptList();
+    });
+  }
+
+  function handleAddReceiptItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      const currency = currencyFor(receiptCurrency);
+      if (!currency) throw new Error("Выберите валюту чека.");
+      if (!receiptItemCategoryId) throw new Error("Назначьте категорию расхода.");
+      const payload: ReceiptItemPayload = {
+        name: receiptItemName.trim(),
+        quantity: receiptItemQuantity,
+        unit: receiptItemUnit.trim() || null,
+        unit_price_minor: receiptItemPrice.trim()
+          ? parseAmount(receiptItemPrice, currency.minor_units)
+          : null,
+        discount_minor: parseAmount(receiptItemDiscount || "0", currency.minor_units),
+        total_minor: parseAmount(receiptItemTotal, currency.minor_units),
+        category_id: receiptItemCategoryId,
+      };
+      await api.addReceiptItem(selectedReceiptId, payload);
+      await refreshReceiptList();
+      setReceiptItemName("");
+      setReceiptItemQuantity("1");
+      setReceiptItemUnit("");
+      setReceiptItemPrice("");
+      setReceiptItemDiscount("0");
+      setReceiptItemTotal("");
+    });
+  }
+
+  function handleUpdateReceiptItem(
+    itemId: string,
+    payload: ReceiptItemUpdatePayload,
+  ) {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      await api.updateReceiptItem(selectedReceiptId, itemId, payload);
+      await refreshReceiptList();
+    });
+  }
+
+  function handleDeleteReceiptItem(itemId: string) {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      await api.deleteReceiptItem(selectedReceiptId, itemId);
+      await refreshReceiptList();
+    });
+  }
+
+  function handleConfirmReceipt() {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      if (!receiptAccountId) throw new Error("Выберите счёт для списания.");
+      await api.confirmReceipt(selectedReceiptId, receiptAccountId);
+      await loadDashboard();
+    });
+  }
+
+  function handleRejectReceipt() {
+    if (!selectedReceiptId) return;
+    void runAction(async () => {
+      await api.rejectReceipt(selectedReceiptId);
+      await refreshReceiptList();
+    });
+  }
+
   function handleRefreshAnalytics() {
     void runAction(async () => {
       const result = await api.analytics(analyticsFrom, analyticsTo, analyticsCurrency);
