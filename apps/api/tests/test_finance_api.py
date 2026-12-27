@@ -1243,7 +1243,7 @@ def test_receipt_category_correction_is_learned_and_scoped_to_merchant(
     monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
     upload = client.post(
         "/api/v1/receipts/upload",
-        files={"file": ("receipt.jpg", b"\\xff\\xd8\\xffimage-data", "image/jpeg")},
+        files={"file": ("receipt.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
     )
     assert upload.status_code == 201
     receipt_id = upload.json()["id"]
