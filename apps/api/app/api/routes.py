@@ -368,7 +368,7 @@ def export_transactions_csv(db: Session = Depends(get_db)) -> Response:
 
     filename = f"fincore-transactions-{datetime.now(timezone.utc):%Y%m%d}.csv"
     return Response(
-        content="\\ufeff" + output.getvalue(),
+        content="\ufeff" + output.getvalue(),
         media_type="text/csv",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
