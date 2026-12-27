@@ -62,6 +62,7 @@ from app.models.ledger import (
     ExchangeRate,
     Receipt,
     ReceiptItem,
+    ReceiptItemCategoryRule,
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
@@ -74,6 +75,10 @@ from app.services.receipt_ai import (
     ReceiptAIError,
     ReceiptAIUnavailable,
     analyze_receipt,
+)
+from app.services.receipt_learning import (
+    find_receipt_category_rule,
+    save_receipt_category_rule,
 )
 from app.services.receipt_storage import (
     MAX_RECEIPT_UPLOAD_BYTES,
@@ -859,6 +864,7 @@ def export_json(db: Session = Depends(get_db)) -> Response:
                         "category_id": (
                             str(receipt_item.category_id) if receipt_item.category_id else None
                         ),
+                        "category_source": receipt_item.category_source,
                         "confidence": (
                             str(receipt_item.confidence)
                             if receipt_item.confidence is not None
@@ -1437,6 +1443,7 @@ def _receipt_payload(db: Session, receipt: Receipt) -> dict[str, object]:
                 "discount_minor": item.discount_minor,
                 "total_minor": item.total_minor,
                 "category_id": item.category_id,
+                "category_source": item.category_source,
                 "confidence": item.confidence,
             }
             for item in sorted(receipt.items, key=lambda value: value.position)
@@ -1719,6 +1726,16 @@ def analyze_uploaded_receipt(
                 except ValueError:
                     warnings.append(f"Позиция {position + 1}: категория не распознана.")
 
+            learned_rule = find_receipt_category_rule(
+                db,
+                item_name=name,
+                merchant_name=receipt.merchant_name,
+            )
+            category_source = "ai" if category_id is not None else None
+            if learned_rule is not None:
+                category_id = learned_rule.category_id
+                category_source = "rule"
+
             try:
                 confidence = Decimal(str(raw_item.get("confidence", 0)))
                 if not confidence.is_finite() or confidence < 0 or confidence > 1:
@@ -1746,6 +1763,7 @@ def analyze_uploaded_receipt(
                     discount_minor=discount_minor if discount_minor is not None else 0,
                     total_minor=line_total_minor,
                     category_id=category_id,
+                    category_source=category_source,
                     confidence=confidence,
                 )
             )
@@ -1924,8 +1942,16 @@ def add_receipt_item(
             discount_minor=payload.discount_minor,
             total_minor=payload.total_minor,
             category_id=payload.category_id,
+            category_source="user" if payload.category_id is not None else None,
         )
     )
+    if payload.category_id is not None:
+        save_receipt_category_rule(
+            db,
+            item_name=payload.name,
+            merchant_name=receipt.merchant_name,
+            category_id=payload.category_id,
+        )
     receipt.status = "needs_review"
     receipt.version += 1
     db.commit()
@@ -1951,12 +1977,20 @@ def update_receipt_item(
     changes = payload.model_dump(exclude_unset=True)
     if "category_id" in changes:
         _validate_receipt_item_category(db, changes["category_id"])
+        item.category_source = "user" if changes["category_id"] is not None else None
     if "name" in changes and changes["name"] is not None:
         changes["name"] = changes["name"].strip()
         if not changes["name"]:
             raise HTTPException(status_code=422, detail="Название позиции не может быть пустым.")
     for field, value in changes.items():
         setattr(item, field, value)
+    if "category_id" in changes and changes["category_id"] is not None:
+        save_receipt_category_rule(
+            db,
+            item_name=item.name,
+            merchant_name=receipt.merchant_name,
+            category_id=changes["category_id"],
+        )
     receipt.status = "needs_review"
     receipt.version += 1
     db.commit()
