@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -14,7 +14,7 @@ import {
 } from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
-type View = "overview" | "transactions" | "budgets" | "settings";
+type View = "overview" | "transactions" | "budgets" | "analytics" | "settings";
 type TransactionType = "income" | "expense" | "transfer" | "exchange";
 
 type BudgetLineDraft = { categoryId: string; amount: string };
@@ -113,6 +113,10 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [analyticsFrom, setAnalyticsFrom] = useState(() => `${dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 4)}-01-01`);
+  const [analyticsTo, setAnalyticsTo] = useState(() => dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
+  const [analyticsCurrency, setAnalyticsCurrency] = useState("BYN");
   const [showBudgetForm, setShowBudgetForm] = useState(false);
   const [budgetName, setBudgetName] = useState("");
   const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");
@@ -174,7 +178,7 @@ export default function App() {
 
   async function loadDashboard() {
     try {
-      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets] =
+      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics] =
         await Promise.all([
           api.accounts(),
           api.currencies(),
@@ -183,6 +187,7 @@ export default function App() {
           api.passkeys(),
           api.exchangeRates(),
           api.budgets(),
+          api.analytics(analyticsFrom, analyticsTo, analyticsCurrency),
         ]);
       setAccounts(nextAccounts);
       setCurrencies(nextCurrencies);
@@ -190,6 +195,7 @@ export default function App() {
       setTransactions(nextTransactions);
       setExchangeRates(nextExchangeRates);
       setBudgets(nextBudgets);
+      setAnalytics(nextAnalytics);
       setPasskeys(nextPasskeys);
       await Promise.all([
         setCache("accounts", nextAccounts),
@@ -198,6 +204,7 @@ export default function App() {
         setCache("transactions", nextTransactions),
         setCache("exchangeRates", nextExchangeRates),
         setCache("budgets", nextBudgets),
+        setCache("analytics", nextAnalytics),
       ]);
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
@@ -207,7 +214,7 @@ export default function App() {
         await clearCache();
         throw reason;
       }
-      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets] =
+      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets, cachedAnalytics] =
         await Promise.all([
           getCache("accounts"),
           getCache("currencies"),
@@ -215,6 +222,7 @@ export default function App() {
           getCache("transactions"),
           getCache("exchangeRates"),
           getCache("budgets"),
+          getCache("analytics"),
         ]);
       if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
         throw reason;
@@ -225,6 +233,7 @@ export default function App() {
       setTransactions(cachedTransactions);
       setExchangeRates(cachedExchangeRates ?? []);
       setBudgets(cachedBudgets ?? []);
+      setAnalytics(cachedAnalytics);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
     }
@@ -330,6 +339,14 @@ export default function App() {
         api.verifyPasskeyAuthentication,
       );
       await finishAuthentication();
+    });
+  }
+
+  function handleRefreshAnalytics() {
+    void runAction(async () => {
+      const result = await api.analytics(analyticsFrom, analyticsTo, analyticsCurrency);
+      setAnalytics(result);
+      await setCache("analytics", result);
     });
   }
 
