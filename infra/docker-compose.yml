@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: fincore-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: fincore
+      POSTGRES_USER: fincore
+      POSTGRES_PASSWORD: fincore_dev_only
+    ports:
+      - "5432:5432"
+    volumes:
+      - fincore-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fincore -d fincore"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  fincore-postgres:
