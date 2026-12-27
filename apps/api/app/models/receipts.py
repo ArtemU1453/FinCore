@@ -4,7 +4,6 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
-    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -12,7 +11,6 @@ from sqlalchemy import (
     JSON,
     Numeric,
     String,
-    Text,
     UniqueConstraint,
     Uuid,
 )
@@ -47,7 +45,8 @@ class Receipt(Base):
     __tablename__ = "receipts"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('uploaded', 'review_required', 'confirmed', 'posted', 'failed', 'rejected')",
+            "status IN ('uploaded', 'review_required', 'confirmed', "
+            "'posted', 'failed', 'rejected')",
             name="ck_receipt_status",
         ),
         CheckConstraint("total_minor > 0", name="ck_receipt_total_positive"),
