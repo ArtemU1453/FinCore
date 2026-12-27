@@ -1,5 +1,6 @@
 import type {
   Account,
+  Budget,
   Category,
   Currency,
   ExchangePayload,
@@ -22,6 +23,7 @@ type CacheMap = {
   categories: Category[];
   transactions: Transaction[];
   exchangeRates: ExchangeRate[];
+  budgets: Budget[];
 };
 
 type CacheRecord = {
