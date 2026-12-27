@@ -41,6 +41,42 @@ export type Category = {
   is_active: boolean;
 };
 
+export type BudgetLine = {
+  category_id: string;
+  category_name: string;
+  limit_minor: number;
+  spent_minor: number;
+  remaining_minor: number;
+  usage_percent: string;
+};
+
+export type Budget = {
+  id: string;
+  name: string;
+  period_type: "monthly" | "custom";
+  start_date: string;
+  end_date: string;
+  currency_code: string;
+  total_limit_minor: number | null;
+  total_spent_minor: number;
+  total_remaining_minor: number | null;
+  usage_percent: string | null;
+  unconverted_allocations: number;
+  is_complete: boolean;
+  is_active: boolean;
+  limits: BudgetLine[];
+};
+
+export type BudgetCreatePayload = {
+  name: string;
+  period_type: "monthly" | "custom";
+  start_date: string;
+  end_date: string;
+  currency_code: string;
+  total_limit_minor?: number;
+  limits: Array<{ category_id: string; limit_minor: number }>;
+};
+
 export type ExchangeRate = {
   id: string;
   base_currency: string;
@@ -176,6 +212,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  budgets: () => request<Budget[]>("/budgets"),
+  createBudget: (payload: BudgetCreatePayload) =>
+    request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),
+  archiveBudget: (budgetId: string) =>
+    request<void>(`/budgets/${encodeURIComponent(budgetId)}`, { method: "DELETE" }),
   authStatus: () => request<AuthStatus>("/auth/status"),
   authMe: () => request<{ authenticated: boolean; owner_configured: boolean }>("/auth/me"),
   setup: (password: string) =>
