@@ -602,3 +602,9 @@ select { appearance: auto; }
   color: #527a3e;
   font-size: 12px;
 }
+
+
+.balance-warning {
+  margin-top: -6px;
+  color: #f3d9a1;
+}
