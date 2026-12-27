@@ -124,9 +124,10 @@ export const api = {
     local_date: string;
     time_zone: string;
     description?: string;
-  }) =>
+  }, idempotencyKey: string) =>
     request<Transaction>("/transactions", {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify(payload),
     }),
   passkeyRegistrationOptions: () =>
