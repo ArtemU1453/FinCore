@@ -258,7 +258,7 @@ export default function App() {
           getCache("analytics"),
           getCache("receipts"),
         ]);
-      if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
+      if (!cachedAccounts || !cachedCurrencies || !cachedCategories || !cachedTransactions) {
         throw reason;
       }
       setAccounts(cachedAccounts);
