@@ -297,6 +297,8 @@ class ReceiptItemRead(BaseModel):
 
 
 class ReceiptRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     attachment_id: UUID
     transaction_id: UUID | None
