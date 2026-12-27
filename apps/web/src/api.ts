@@ -146,6 +146,7 @@ export type BudgetLine = {
 
 export type Budget = {
   id: string;
+  version: number;
   name: string;
   period_type: "monthly" | "custom";
   start_date: string;
@@ -409,8 +410,11 @@ export const api = {
   budgets: () => request<Budget[]>("/budgets"),
   createBudget: (payload: BudgetCreatePayload) =>
     request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),
-  archiveBudget: (budgetId: string) =>
-    request<void>(`/budgets/${encodeURIComponent(budgetId)}`, { method: "DELETE" }),
+  archiveBudget: (budgetId: string, expectedVersion: number) =>
+    request<void>(`/budgets/${encodeURIComponent(budgetId)}`, {
+      method: "DELETE",
+      headers: { "If-Match": String(expectedVersion) },
+    }),
   authStatus: () => request<AuthStatus>("/auth/status"),
   authMe: () => request<{ authenticated: boolean; owner_configured: boolean }>("/auth/me"),
   setup: (password: string) =>
