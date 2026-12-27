@@ -7,7 +7,6 @@ Create Date: 2026-12-27
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 revision = "0006_fx_exchange_fields"
 down_revision = "0005_exchange_rate_metadata"
