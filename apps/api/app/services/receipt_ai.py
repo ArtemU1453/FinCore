@@ -7,8 +7,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
-from openai import OpenAI
-from openai import OpenAIError
+from openai import OpenAI, OpenAIError
 
 SYSTEM_PROMPT = """Ты модуль извлечения данных из кассовых чеков FinCore.
 Извлекай только то, что действительно видно в документе. Не додумывай отсутствующие значения.
