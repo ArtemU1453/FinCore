@@ -49,8 +49,10 @@ def upgrade() -> None:
         "ck_transaction_fx_exchange_fields",
         "transactions",
         "transaction_type != 'fx_exchange' OR ("
-        "exchange_source_amount_minor > 0 AND exchange_target_amount_minor > 0 "
-        "AND exchange_rate > 0 AND exchange_fee_currency_code IS NOT NULL)",
+        "exchange_source_amount_minor IS NOT NULL AND exchange_source_amount_minor > 0 "
+        "AND exchange_target_amount_minor IS NOT NULL AND exchange_target_amount_minor > 0 "
+        "AND exchange_rate IS NOT NULL AND exchange_rate > 0 "
+        "AND exchange_fee_currency_code IS NOT NULL)",
     )
 
 
