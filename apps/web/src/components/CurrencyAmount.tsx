@@ -1,32 +1,36 @@
 import bynSymbol from "../assets/byn-symbol.svg";
 
 type CurrencyAmountProps = {
-  amountMinor: number;
+  amountMinor: string | number;
   currency: string;
   minorUnits?: number;
 };
-
-const numberFormat = new Intl.NumberFormat("ru-RU", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
 
 export function CurrencyAmount({
   amountMinor,
   currency,
   minorUnits = 2,
 }: CurrencyAmountProps) {
-  const amount = amountMinor / 10 ** minorUnits;
-  const formatted = new Intl.NumberFormat("ru-RU", {
-    minimumFractionDigits: minorUnits,
-    maximumFractionDigits: minorUnits,
-  }).format(amount);
+  const minor = BigInt(amountMinor);
+  const scale = 10n ** BigInt(minorUnits);
+  const negative = minor < 0n;
+  const absolute = negative ? -minor : minor;
+  const whole = absolute / scale;
+  const fraction = absolute % scale;
+  const formattedWhole = new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: 0,
+  }).format(whole);
+  const formattedFraction = minorUnits > 0
+    ? `,${fraction.toString().padStart(minorUnits, "0")}`
+    : "";
+
+  const formatted = `${negative ? "−" : ""}${formattedWhole}${formattedFraction}`;
 
   if (currency === "BYN") {
     return (
       <span className="currency-amount">
         {formatted}
-        <img className="currency-symbol" src={bynSymbol} alt="Белорусский рубль" />
+        <img className="currency-symbol" src={bynSymbol} alt="Знак белорусского рубля" />
       </span>
     );
   }
