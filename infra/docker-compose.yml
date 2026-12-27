@@ -29,10 +29,12 @@ services:
       PGUSER: ${POSTGRES_USER:-fincore}
       PGPASSWORD: ${POSTGRES_PASSWORD:-fincore_dev_only}
       BACKUP_DIR: /backups
+      ATTACHMENTS_DIR: /attachments
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
     volumes:
       - ../backups:/backups
+      - ../var/fincore-files:/attachments
     depends_on:
       db:
         condition: service_healthy
