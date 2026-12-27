@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.deps import get_db
 from app.db.base import Base
 from app.main import app
-from app.models.ledger import Category, Currency, ExchangeRate
+from app.models.ledger import Category, Currency, ExchangeRate, ForeignExchangeDetail
 from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
 
 engine = create_engine(
@@ -560,3 +560,105 @@ def test_account_reporting_balance_uses_effective_historical_byn_rate() -> None:
     assert eur["balance_byn_rate_date"] == rate_day.isoformat()
     assert eur["balance_byn_is_manual_override"] is True
     assert unpriced["balance_byn_minor"] is None
+
+
+def test_foreign_exchange_posts_two_currencies_and_preserves_exact_amounts() -> None:
+    source_response = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "BYN для обмена",
+            "account_type": "bank",
+            "currency_code": "BYN",
+            "opening_balance_minor": 100_000,
+            "opening_date": date.today().isoformat(),
+        },
+    )
+    target_response = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "EUR после обмена",
+            "account_type": "bank",
+            "currency_code": "EUR",
+            "opening_balance_minor": 0,
+            "opening_date": date.today().isoformat(),
+        },
+    )
+    source_id = source_response.json()["id"]
+    target_id = target_response.json()["id"]
+    key = str(uuid4())
+    payload = {
+        "account_id": source_id,
+        "target_account_id": target_id,
+        "source_amount_minor": 36_000,
+        "target_amount_minor": 10_000,
+        "fee_minor": 200,
+        "occurred_at": datetime.now(ZoneInfo("Europe/Minsk")).isoformat(),
+        "local_date": datetime.now(ZoneInfo("Europe/Minsk")).date().isoformat(),
+        "time_zone": "Europe/Minsk",
+        "description": "Покупка евро",
+    }
+
+    response = client.post(
+        "/api/v1/transactions/exchange",
+        headers={"Idempotency-Key": key},
+        json=payload,
+    )
+    assert response.status_code == 201
+    result = response.json()
+    assert result["transaction_type"] == "fx_exchange"
+    assert len(result["movements"]) == 2
+    assert {item["currency_code"]: item["amount_minor"] for item in result["movements"]} == {
+        "BYN": -36_200,
+        "EUR": 10_000,
+    }
+
+    repeated = client.post(
+        "/api/v1/transactions/exchange",
+        headers={"Idempotency-Key": key},
+        json=payload,
+    )
+    assert repeated.status_code == 201
+    assert repeated.json()["id"] == result["id"]
+
+    balances = {item["currency_code"]: item["balance_minor"] for item in client.get("/api/v1/accounts").json()}
+    assert balances["BYN"] == 63_800
+    assert balances["EUR"] == 10_000
+
+    with TestingSessionLocal() as db:
+        detail = db.get(ForeignExchangeDetail, result["id"])
+        assert detail is not None
+        assert detail.source_amount_minor == 36_000
+        assert detail.target_amount_minor == 10_000
+        assert detail.fee_minor == 200
+        assert detail.fee_currency == "BYN"
+        assert detail.rate == Decimal("0.277777777778")
+
+
+def test_foreign_exchange_rejects_same_currency_accounts() -> None:
+    source_id = create_account("Первый BYN")
+    target_response = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "Второй BYN",
+            "account_type": "bank",
+            "currency_code": "BYN",
+            "opening_balance_minor": 0,
+            "opening_date": date.today().isoformat(),
+        },
+    )
+    payload = {
+        "account_id": source_id,
+        "target_account_id": target_response.json()["id"],
+        "source_amount_minor": 1_000,
+        "target_amount_minor": 1_000,
+        "fee_minor": 0,
+        "occurred_at": datetime.now(ZoneInfo("Europe/Minsk")).isoformat(),
+        "local_date": datetime.now(ZoneInfo("Europe/Minsk")).date().isoformat(),
+        "time_zone": "Europe/Minsk",
+    }
+    response = client.post(
+        "/api/v1/transactions/exchange",
+        headers={"Idempotency-Key": str(uuid4())},
+        json=payload,
+    )
+    assert response.status_code == 422
