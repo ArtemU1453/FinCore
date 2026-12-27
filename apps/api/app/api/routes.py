@@ -770,7 +770,10 @@ def create_exchange(
     if payload.fee_amount_minor > 0:
         fee_category = db.get(Category, payload.fee_category_id)
         if fee_category is None or not fee_category.is_active:
-            raise HTTPException(status_code=404, detail="Категория комиссии не найдена или отключена.")
+            raise HTTPException(
+                status_code=404,
+                detail="Категория комиссии не найдена или отключена.",
+            )
         if fee_category.category_type != "expense":
             raise HTTPException(
                 status_code=422,
