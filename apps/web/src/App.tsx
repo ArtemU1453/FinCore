@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type AnalyticsReport, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -14,7 +14,7 @@ import {
 } from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
-type View = "overview" | "transactions" | "budgets" | "settings";
+type View = "overview" | "transactions" | "analytics" | "budgets" | "settings";
 type TransactionType = "income" | "expense" | "transfer" | "exchange";
 
 type BudgetLineDraft = { categoryId: string; amount: string };
@@ -112,7 +112,7 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
-  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);\n  const [analytics, setAnalytics] = useState<AnalyticsReport | null>(null);\n  const [analyticsFrom, setAnalyticsFrom] = useState(() => dateInTimeZone("Europe/Minsk").slice(0, 4) + "-01-01");\n  const [analyticsTo, setAnalyticsTo] = useState(() => dateInTimeZone("Europe/Minsk"));
   const [showBudgetForm, setShowBudgetForm] = useState(false);
   const [budgetName, setBudgetName] = useState("");
   const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");
@@ -384,7 +384,7 @@ export default function App() {
     });
   }
 
-  function handleArchiveBudget(budgetId: string) {
+  function handleOpenAnalytics() {\n    setView("analytics");\n    void runAction(async () => { setAnalytics(await api.analytics(analyticsFrom, analyticsTo, "BYN")); });\n  }\n\n  function handleRefreshAnalytics(event: FormEvent<HTMLFormElement>) {\n    event.preventDefault();\n    void runAction(async () => { setAnalytics(await api.analytics(analyticsFrom, analyticsTo, "BYN")); });\n  }\n\n  function handleArchiveBudget(budgetId: string) {
     void runAction(async () => {
       await api.archiveBudget(budgetId);
       const nextBudgets = await api.budgets();
@@ -601,7 +601,7 @@ export default function App() {
   if (booting) {
     return (
       <main className="app-shell centered-state">
-        <div className="brand-mark">F</div>
+        <img className="brand-mark" src="/fincore-icon.svg" alt="" />
         <p>Подключаем FinCore…</p>
       </main>
     );
@@ -941,6 +941,51 @@ export default function App() {
         </>
       )}
 
+      {view === "analytics" && (
+        <>
+          <div className="page-title-row"><div><p className="eyebrow">ДЕНЕЖНЫЙ ПОТОК И СТРУКТУРА</p><h2 className="page-title">Аналитика</h2></div></div>
+          <section className="surface-card analytics-filter-card">
+            <form className="analytics-filters" onSubmit={handleRefreshAnalytics}>
+              <label>С даты<input type="date" value={analyticsFrom} max={analyticsTo} onChange={(event) => setAnalyticsFrom(event.target.value)} required /></label>
+              <label>По дату<input type="date" value={analyticsTo} min={analyticsFrom} onChange={(event) => setAnalyticsTo(event.target.value)} required /></label>
+              <button className="primary-button" type="submit" disabled={busy || !isOnline}>Обновить</button>
+            </form>
+            <p className="form-hint">Все показатели пересчитаны в BYN по историческим курсам на дату каждой операции.</p>
+          </section>
+          {!analytics ? <div className="empty-state compact-empty"><strong>Загрузите отчёт</strong><p>Выберите период и нажмите «Обновить».</p></div> : (
+            <>
+              {!analytics.is_complete && <p className="analytics-warning" role="status">{analytics.unconverted_allocations} записей не удалось пересчитать по историческим курсам. Итоги неполные.</p>}
+              <section className="analytics-kpis">
+                <article className="surface-card analytics-kpi"><span>Доходы</span><strong className="positive"><CurrencyAmount amountMinor={analytics.income_minor} currency="BYN" minorUnits={2} /></strong></article>
+                <article className="surface-card analytics-kpi"><span>Расходы</span><strong className="negative"><CurrencyAmount amountMinor={analytics.expense_minor} currency="BYN" minorUnits={2} /></strong></article>
+                <article className="surface-card analytics-kpi"><span>Чистый поток</span><strong className={analytics.net_minor >= 0 ? "positive" : "negative"}><CurrencyAmount amountMinor={analytics.net_minor} currency="BYN" minorUnits={2} /></strong></article>
+                <article className="surface-card analytics-kpi"><span>Норма сбережений</span><strong>{analytics.savings_rate_percent === null ? "—" : analytics.savings_rate_percent + "%"}</strong></article>
+              </section>
+              <section className="surface-card analytics-panel">
+                <div className="section-heading"><div><p className="eyebrow">ДИНАМИКА</p><h3>Доходы и расходы по месяцам</h3></div><span className="status-pill">BYN</span></div>
+                {analytics.monthly.every((item) => item.income_minor === 0 && item.expense_minor === 0) ? <p className="muted">Нет операций за выбранный период.</p> : (
+                  <div className="monthly-chart" role="img" aria-label="Сравнение доходов и расходов по месяцам">
+                    {analytics.monthly.map((item) => {
+                      const maximum = Math.max(1, ...analytics.monthly.flatMap((month) => [month.income_minor, month.expense_minor]));
+                      const incomeHeight = item.income_minor === 0 ? 0 : Math.max(3, item.income_minor / maximum * 100);
+                      const expenseHeight = item.expense_minor === 0 ? 0 : Math.max(3, item.expense_minor / maximum * 100);
+                      const monthName = new Intl.DateTimeFormat("ru-RU", { month: "short" }).format(new Date(item.period + "-15T12:00:00"));
+                      return <div className="month-column" key={item.period}><div className="month-bars"><span className="month-bar income-bar" style={{ height: incomeHeight + "%" }} /><span className="month-bar expense-bar" style={{ height: expenseHeight + "%" }} /></div><span className="month-label">{monthName}</span></div>;
+                    })}
+                  </div>
+                )}
+                <div className="chart-legend"><span><i className="legend-income" /> Доходы</span><span><i className="legend-expense" /> Расходы</span></div>
+              </section>
+              <section className="surface-card analytics-panel"><div className="section-heading"><div><p className="eyebrow">СТРУКТУРА</p><h3>Расходы по категориям</h3></div></div>
+                {analytics.expense_categories.length === 0 ? <p className="muted">Нет расходов за выбранный период.</p> : <div className="analytics-category-list">{analytics.expense_categories.map((item) => <div className="analytics-category" key={item.category_id}><div className="analytics-category-heading"><strong>{item.category_name}</strong><span>{item.share_percent}%</span></div><div className="analytics-track"><span style={{ width: Math.min(100, Math.max(0, Number(item.share_percent))) + "%" }} /></div><div className="analytics-category-amount"><CurrencyAmount amountMinor={item.amount_minor} currency="BYN" minorUnits={2} /></div></div>)}</div>}
+              </section>
+              <section className="surface-card analytics-panel"><div className="section-heading"><div><p className="eyebrow">ПЛАН / ФАКТ</p><h3>Бюджеты</h3></div><button className="text-button" onClick={() => setView("budgets")}>Открыть бюджеты</button></div>
+                {budgets.length === 0 ? <p className="muted">Пока нет активных бюджетов.</p> : <div className="analytics-category-list">{budgets.map((budget) => { const limit = budget.total_limit_minor; const actual = budget.total_spent_minor; const ratio = limit && limit > 0 ? Math.min(100, actual / limit * 100) : 0; const units = currencyFor(budget.currency_code)?.minor_units ?? 2; return <div className="analytics-budget-row" key={budget.id}><div className="analytics-category-heading"><strong>{budget.name}</strong><span>{limit === null ? "Лимиты по категориям" : (budget.usage_percent ?? "0") + "%"}</span></div>{limit !== null && <div className="analytics-track"><span style={{ width: ratio + "%" }} /></div>}<div className="analytics-budget-values"><span>Факт: <CurrencyAmount amountMinor={actual} currency={budget.currency_code} minorUnits={units} /></span>{limit !== null && <span>План: <CurrencyAmount amountMinor={limit} currency={budget.currency_code} minorUnits={units} /></span>}</div></div>; })}</div>}
+              </section>
+            </>
+          )}
+        </>
+      )}
       {view === "budgets" && (
         <>
           <div className="page-title-row">
