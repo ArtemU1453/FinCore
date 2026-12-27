@@ -306,6 +306,8 @@ export const api = {
     return request<Analytics>(`/analytics?${params.toString()}`);
   },
   receipts: () => request<Receipt[]>("/receipts"),
+  receiptFileUrl: (receiptId: string) =>
+    `${API_BASE}/receipts/${encodeURIComponent(receiptId)}/file`,
   uploadReceipt: (file: File) => {
     const form = new FormData();
     form.append("file", file);
