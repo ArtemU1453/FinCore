@@ -18,6 +18,8 @@ from app.api.deps import get_db
 from app.api.schemas import (
     AccountCreate,
     AccountRead,
+    BudgetCreate,
+    BudgetRead,
     CategoryCreate,
     CategoryRead,
     ExchangeCreate,
@@ -355,7 +357,6 @@ def create_budget(
     if currency is None or not currency.is_active:
         raise HTTPException(status_code=422, detail="Валюта бюджета неизвестна или отключена.")
 
-    categories: dict[UUID, Category] = {}
     for item in payload.limits:
         category = db.get(Category, item.category_id)
         if category is None or not category.is_active:
@@ -368,8 +369,6 @@ def create_budget(
                 status_code=422,
                 detail="Бюджет можно назначать только на категории расходов.",
             )
-        categories[category.id] = category
-
     budget = Budget(
         name=payload.name,
         period_type=payload.period_type,
