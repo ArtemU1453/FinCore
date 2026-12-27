@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import os
+import zipfile
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from decimal import Decimal
@@ -1028,6 +1029,18 @@ def test_receipt_upload_deduplicates_and_serves_private_original_file(
     listed = client.get("/api/v1/receipts")
     assert listed.status_code == 200
     assert len(listed.json()) == 1
+
+    json_export = client.get("/api/v1/export/json").json()
+    assert len(json_export["receipts"]) == 1
+    assert json_export["receipts"][0]["id"] == receipt["id"]
+
+    archive_response = client.get("/api/v1/export/archive.zip")
+    assert archive_response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(archive_response.content)) as archive:
+        assert "fincore-backup.json" in archive.namelist()
+        assert f"receipts/{receipt['id']}/магазин.pdf" in archive.namelist()
+        archive_manifest = json.loads(archive.read("fincore-backup.json"))
+        assert archive_manifest["receipts"][0]["id"] == receipt["id"]
 
 
 def test_receipt_review_confirms_itemized_expense_once(
