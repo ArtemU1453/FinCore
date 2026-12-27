@@ -6,6 +6,7 @@ import type {
   Currency,
   ExchangePayload,
   ExchangeRate,
+  Receipt,
   Transaction,
   TransactionPayload,
 } from "./api";
@@ -26,6 +27,7 @@ type CacheMap = {
   exchangeRates: ExchangeRate[];
   budgets: Budget[];
   analytics: Analytics;
+  receipts: Receipt[];
 };
 
 type CacheRecord = {

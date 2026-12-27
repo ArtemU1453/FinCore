@@ -3,11 +3,14 @@ import csv
 import io
 import json
 import os
+import zipfile
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -992,3 +995,183 @@ def test_analytics_aggregates_income_expenses_and_historical_currency_conversion
     assert incomplete["unconverted_allocations"] == 1
     assert incomplete["is_complete"] is False
     assert incomplete["expense_minor"] == 40_000
+
+
+
+def test_receipt_upload_deduplicates_and_serves_private_original_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
+    file_bytes = b"%PDF-1.7\nFinCore receipt test"
+    first = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("магазин.pdf", file_bytes, "application/pdf")},
+    )
+    assert first.status_code == 201
+    receipt = first.json()
+    assert receipt["status"] == "uploaded"
+    assert receipt["ocr_status"] == "not_started"
+    assert receipt["original_filename"] == "магазин.pdf"
+    assert receipt["size_bytes"] == len(file_bytes)
+
+    duplicate = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("another-name.pdf", file_bytes, "application/pdf")},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["id"] == receipt["id"]
+
+    downloaded = client.get(f"/api/v1/receipts/{receipt['id']}/file")
+    assert downloaded.status_code == 200
+    assert downloaded.content == file_bytes
+    assert downloaded.headers["content-type"] == "application/pdf"
+
+    listed = client.get("/api/v1/receipts")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+
+    json_export = client.get("/api/v1/export/json").json()
+    assert len(json_export["receipts"]) == 1
+    assert json_export["receipts"][0]["id"] == receipt["id"]
+
+    archive_response = client.get("/api/v1/export/archive.zip")
+    assert archive_response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(archive_response.content)) as archive:
+        assert "fincore-backup.json" in archive.namelist()
+        assert f"receipts/{receipt['id']}/магазин.pdf" in archive.namelist()
+        archive_manifest = json.loads(archive.read("fincore-backup.json"))
+        assert archive_manifest["receipts"][0]["id"] == receipt["id"]
+
+
+def test_receipt_review_confirms_itemized_expense_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
+    upload = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("receipt.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
+    )
+    assert upload.status_code == 201
+    receipt_id = upload.json()["id"]
+    account_id = create_account("Покупки по чекам")
+    food_id = uuid4()
+    household_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add_all(
+            [
+                Category(id=food_id, name="Продукты", category_type="expense"),
+                Category(id=household_id, name="Дом", category_type="expense"),
+            ]
+        )
+        db.commit()
+
+    purchased_at = datetime.now(timezone.utc)
+    local_date = purchased_at.astimezone(ZoneInfo("Europe/Minsk")).date()
+    updated = client.patch(
+        f"/api/v1/receipts/{receipt_id}",
+        json={
+            "merchant_name": "Магазин у дома",
+            "purchased_at": purchased_at.isoformat(),
+            "local_date": local_date.isoformat(),
+            "time_zone": "Europe/Minsk",
+            "currency_code": "BYN",
+            "total_minor": 15_000,
+        },
+    )
+    assert updated.status_code == 200
+    first_item = client.post(
+        f"/api/v1/receipts/{receipt_id}/items",
+        json={
+            "name": "Молоко",
+            "quantity": "2",
+            "unit": "шт.",
+            "unit_price_minor": 5_000,
+            "discount_minor": 0,
+            "total_minor": 10_000,
+            "category_id": str(food_id),
+        },
+    )
+    assert first_item.status_code == 200
+    second_item = client.post(
+        f"/api/v1/receipts/{receipt_id}/items",
+        json={
+            "name": "Хлеб",
+            "quantity": "1",
+            "unit": "шт.",
+            "unit_price_minor": 5_000,
+            "discount_minor": 0,
+            "total_minor": 5_000,
+            "category_id": str(household_id),
+        },
+    )
+    assert second_item.status_code == 200
+
+    mismatch = client.patch(
+        f"/api/v1/receipts/{receipt_id}",
+        json={"total_minor": 14_000},
+    )
+    assert mismatch.status_code == 200
+    invalid_confirm = client.post(
+        f"/api/v1/receipts/{receipt_id}/confirm",
+        json={"account_id": account_id},
+    )
+    assert invalid_confirm.status_code == 422
+
+    corrected = client.patch(
+        f"/api/v1/receipts/{receipt_id}",
+        json={"total_minor": 15_000},
+    )
+    assert corrected.status_code == 200
+    confirmed = client.post(
+        f"/api/v1/receipts/{receipt_id}/confirm",
+        json={"account_id": account_id},
+    )
+    repeated = client.post(
+        f"/api/v1/receipts/{receipt_id}/confirm",
+        json={"account_id": account_id},
+    )
+    assert confirmed.status_code == 200
+    assert repeated.status_code == 200
+    assert confirmed.json()["status"] == "confirmed"
+    assert confirmed.json()["transaction_id"] == repeated.json()["transaction_id"]
+
+    transaction = client.get("/api/v1/transactions").json()[0]
+    assert transaction["id"] == confirmed.json()["transaction_id"]
+    assert transaction["transaction_type"] == "expense"
+    assert transaction["source"] == "receipt"
+    assert transaction["movements"][0]["amount_minor"] == -15_000
+
+    with TestingSessionLocal() as db:
+        allocations = db.query(CategoryAllocation).filter_by(
+            transaction_id=UUID(transaction["id"])
+        ).all()
+        assert {item.category_id: item.amount_minor for item in allocations} == {
+            food_id: 10_000,
+            household_id: 5_000,
+        }
+
+    forbidden_update = client.patch(
+        f"/api/v1/receipts/{receipt_id}",
+        json={"merchant_name": "Изменение после проведения"},
+    )
+    assert forbidden_update.status_code == 409
+
+
+def test_receipt_upload_rejects_unsupported_and_oversized_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
+    unsupported = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("malware.exe", b"MZ-not-a-receipt", "application/octet-stream")},
+    )
+    assert unsupported.status_code == 415
+
+    oversized = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("large.pdf", b"%PDF-" + b"x" * (15 * 1024 * 1024), "application/pdf")},
+    )
+    assert oversized.status_code == 413

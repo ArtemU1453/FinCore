@@ -140,6 +140,7 @@ class TransactionRead(BaseModel):
     id: UUID
     transaction_type: str
     status: str
+    source: str
     occurred_at: datetime
     local_date: date
     time_zone: str
@@ -318,3 +319,114 @@ class AnalyticsRead(BaseModel):
     monthly: list[AnalyticsPeriodRead]
     expense_categories: list[AnalyticsCategoryRead]
     income_categories: list[AnalyticsCategoryRead]
+
+
+class ReceiptItemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=240)
+    quantity: Decimal = Field(default=Decimal("1"), gt=0)
+    unit: str | None = Field(default=None, max_length=32)
+    unit_price_minor: int | None = Field(default=None, ge=0)
+    discount_minor: int = Field(default=0, ge=0)
+    total_minor: int | None = Field(default=None, ge=0)
+    category_id: UUID | None = None
+
+    @field_validator("name")
+    @classmethod
+    def normalize_receipt_item_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("name must contain non-whitespace characters")
+        return normalized
+
+
+class ReceiptItemUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=240)
+    quantity: Decimal | None = Field(default=None, gt=0)
+    unit: str | None = Field(default=None, max_length=32)
+    unit_price_minor: int | None = Field(default=None, ge=0)
+    discount_minor: int | None = Field(default=None, ge=0)
+    total_minor: int | None = Field(default=None, ge=0)
+    category_id: UUID | None = None
+
+
+class ReceiptUpdate(BaseModel):
+    merchant_name: str | None = Field(default=None, max_length=160)
+    purchased_at: datetime | None = None
+    local_date: date | None = None
+    time_zone: str | None = Field(default=None, min_length=1, max_length=64)
+    currency_code: str | None = Field(default=None, min_length=3, max_length=3)
+    total_minor: int | None = Field(default=None, gt=0)
+
+    @field_validator("merchant_name")
+    @classmethod
+    def normalize_merchant_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("merchant_name must contain non-whitespace characters")
+        return normalized
+
+    @field_validator("purchased_at")
+    @classmethod
+    def receipt_date_must_be_timezone_aware(
+        cls,
+        value: datetime | None,
+    ) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("purchased_at must include a timezone offset")
+        return value
+
+    @field_validator("time_zone")
+    @classmethod
+    def validate_receipt_time_zone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("time_zone must be a valid IANA timezone") from exc
+        return value
+
+    @field_validator("currency_code")
+    @classmethod
+    def normalize_receipt_currency(cls, value: str | None) -> str | None:
+        return value.upper() if value is not None else None
+
+
+class ReceiptConfirmCreate(BaseModel):
+    account_id: UUID
+
+
+class ReceiptItemRead(BaseModel):
+    id: UUID
+    position: int
+    name: str
+    quantity: Decimal
+    unit: str | None
+    unit_price_minor: int | None
+    discount_minor: int
+    total_minor: int | None
+    category_id: UUID | None
+    confidence: Decimal | None
+
+
+class ReceiptRead(BaseModel):
+    id: UUID
+    attachment_id: UUID
+    original_filename: str
+    content_type: str
+    size_bytes: int
+    merchant_name: str | None
+    purchased_at: datetime | None
+    local_date: date | None
+    time_zone: str | None
+    currency_code: str | None
+    total_minor: int | None
+    status: str
+    ocr_status: str
+    ocr_provider: str | None
+    ocr_error: str | None
+    transaction_id: UUID | None
+    created_at: datetime
+    items: list[ReceiptItemRead]
