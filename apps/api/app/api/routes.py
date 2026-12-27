@@ -7,7 +7,14 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.api.auth import require_auth
 from app.api.deps import get_db
-from app.api.schemas import AccountCreate, AccountRead, TransactionCreate, TransactionRead
+from app.api.schemas import (
+    AccountCreate,
+    AccountRead,
+    CategoryCreate,
+    CategoryRead,
+    TransactionCreate,
+    TransactionRead,
+)
 from app.domain.ledger import build_transfer_movements
 from app.models.ledger import (
     Account,
@@ -51,6 +58,48 @@ def list_currencies(db: Session = Depends(get_db)) -> list[dict[str, object]]:
         }
         for currency in currencies
     ]
+
+
+@router.get("/categories", response_model=list[CategoryRead])
+def list_categories(db: Session = Depends(get_db)) -> list[Category]:
+    return list(
+        db.scalars(
+            select(Category)
+            .where(Category.is_active.is_(True))
+            .order_by(Category.category_type, Category.name)
+        ).all()
+    )
+
+
+@router.post(
+    "/categories",
+    response_model=CategoryRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_category(
+    payload: CategoryCreate,
+    db: Session = Depends(get_db),
+) -> Category:
+    if payload.parent_id is not None:
+        parent = db.get(Category, payload.parent_id)
+        if parent is None or not parent.is_active:
+            raise HTTPException(status_code=404, detail="Родительская категория не найдена.")
+        if parent.category_type != payload.category_type:
+            raise HTTPException(
+                status_code=422,
+                detail="Подкатегория должна иметь тот же тип, что и родительская.",
+            )
+
+    category = Category(
+        name=payload.name,
+        category_type=payload.category_type,
+        parent_id=payload.parent_id,
+        icon=payload.icon,
+    )
+    db.add(category)
+    db.commit()
+    db.refresh(category)
+    return category
 
 
 @router.get("/accounts", response_model=list[AccountRead])
