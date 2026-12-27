@@ -19,7 +19,6 @@ from app.api.schemas import (
     TransactionRead,
 )
 from app.domain.ledger import build_transfer_movements
-from app.models.sync import IdempotencyRecord
 from app.models.ledger import (
     Account,
     AccountMovement,
@@ -28,6 +27,7 @@ from app.models.ledger import (
     Currency,
     Transaction,
 )
+from app.models.sync import IdempotencyRecord
 
 router = APIRouter(
     prefix="/api/v1",
