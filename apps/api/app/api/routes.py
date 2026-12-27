@@ -21,7 +21,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -71,10 +71,9 @@ from app.services.exchange_rates import (
 )
 from app.services.receipt_storage import (
     MAX_RECEIPT_UPLOAD_BYTES,
-    delete_receipt_file,
     detect_receipt_content_type,
     normalize_original_filename,
-    read_receipt_file,
+    resolve_receipt_file,
     store_receipt_file,
 )
 
@@ -953,16 +952,18 @@ def export_archive(db: Session = Depends(get_db)) -> StreamingResponse:
                 if attachment is None:
                     raise HTTPException(status_code=409, detail="У чека отсутствует файл.")
                 try:
-                    content = read_receipt_file(attachment.storage_key)
-                except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+                    path = resolve_receipt_file(attachment.storage_key)
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail="Файл чека недоступен.") from exc
+                if not path.is_file():
                     raise HTTPException(
                         status_code=409,
-                        detail=f"Оригинал чека {receipt.id} недоступен в хранилище.",
-                    ) from exc
+                        detail=f"Оригинал чека {receipt.id} отсутствует в хранилище.",
+                    )
                 archive_path = (
                     f"receipts/{receipt.id}/{attachment.original_filename}"
                 )
-                bundle.writestr(archive_path, content)
+                bundle.write(path, archive_path)
         archive.seek(0)
     except Exception:
         archive.close()
@@ -1496,10 +1497,7 @@ async def upload_receipt(
             response.status_code = status.HTTP_200_OK
         return _receipt_payload(db, existing_receipt)
 
-    try:
-        storage_key = store_receipt_file(data, content_type)
-    except (OSError, RuntimeError) as exc:
-        raise HTTPException(status_code=503, detail="Не удалось сохранить файл чека.") from exc
+    storage_key, stored_path = store_receipt_file(data, content_type)
     attachment = Attachment(
         original_filename=normalize_original_filename(file.filename),
         content_type=content_type,
@@ -1517,7 +1515,7 @@ async def upload_receipt(
         db.commit()
     except IntegrityError:
         db.rollback()
-        delete_receipt_file(storage_key)
+        stored_path.unlink(missing_ok=True)
         existing_attachment = db.scalar(
             select(Attachment).where(Attachment.sha256 == digest)
         )
@@ -1529,7 +1527,7 @@ async def upload_receipt(
         return _receipt_payload(db, existing_receipt)
     except Exception:
         db.rollback()
-        delete_receipt_file(storage_key)
+        stored_path.unlink(missing_ok=True)
         raise
 
     loaded_receipt = _load_receipt(db, receipt.id)
@@ -1555,7 +1553,7 @@ def get_receipt(receipt_id: UUID, db: Session = Depends(get_db)) -> dict[str, ob
 
 
 @router.get("/receipts/{receipt_id}/file")
-def get_receipt_file(receipt_id: UUID, db: Session = Depends(get_db)) -> Response:
+def get_receipt_file(receipt_id: UUID, db: Session = Depends(get_db)) -> FileResponse:
     receipt = db.get(Receipt, receipt_id)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
@@ -1563,17 +1561,17 @@ def get_receipt_file(receipt_id: UUID, db: Session = Depends(get_db)) -> Respons
     if attachment is None:
         raise HTTPException(status_code=404, detail="Файл чека не найден.")
     try:
-        content = read_receipt_file(attachment.storage_key)
-    except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+        path = resolve_receipt_file(attachment.storage_key)
+    except ValueError as exc:
         raise HTTPException(status_code=404, detail="Файл чека недоступен.") from exc
-    return Response(
-        content=content,
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Файл чека не найден на диске.")
+    return FileResponse(
+        path,
         media_type=attachment.content_type,
-        headers={
-            "Content-Disposition": "inline",
-            "Cache-Control": "private, no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
+        filename=attachment.original_filename,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
