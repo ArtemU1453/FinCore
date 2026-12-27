@@ -136,9 +136,13 @@ export default function App() {
   const currencyFor = (code: string) => currencies.find((item) => item.code === code);
   const selectedAccount = accounts.find((item) => item.id === accountId);
   const selectedCurrency = currencyFor(selectedAccount?.currency_code ?? "BYN");
-  const totalBYN = accounts
-    .filter((account) => account.currency_code === "BYN")
-    .reduce((sum, account) => sum + account.balance_minor, 0);
+  const totalBYN = accounts.reduce(
+    (sum, account) => sum + (account.balance_byn_minor ?? 0),
+    0,
+  );
+  const unconvertedAccounts = accounts.filter(
+    (account) => account.balance_byn_minor === null || account.balance_byn_minor === undefined,
+  ).length;
 
   async function loadDashboard() {
     try {
@@ -580,8 +584,13 @@ export default function App() {
               <CurrencyAmount amountMinor={totalBYN} currency="BYN" minorUnits={2} />
             </div>
             <p className="balance-caption">
-              {accounts.length} {accounts.length === 1 ? "счёт" : "счетов"} · без пересчёта валют, для которых ещё не подключён курс
+              {accounts.length} {accounts.length === 1 ? "счёт" : "счетов"} · по последним доступным курсам
             </p>
+            {unconvertedAccounts > 0 && (
+              <p className="balance-caption balance-warning">
+                {unconvertedAccounts} {unconvertedAccounts === 1 ? "счёт не включён" : "счёта не включены"}: нет сохранённого курса
+              </p>
+            )}
             <div className="quick-actions">
               <button className="primary-button" onClick={() => setShowTransactionForm(true)}>+ Новая операция</button>
               <button className="glass-button" onClick={() => setShowAccountForm((value) => !value)}>Добавить счёт</button>
@@ -642,9 +651,20 @@ export default function App() {
                       <strong>{account.name}</strong>
                       <span>{account.currency_code} · {accountTypeLabel(account.account_type)}</span>
                     </div>
-                    <strong className="account-balance">
-                      <CurrencyAmount amountMinor={account.balance_minor} currency={account.currency_code} minorUnits={currencyFor(account.currency_code)?.minor_units ?? 2} />
-                    </strong>
+                    <div className="account-balance-wrap">
+                      <strong className="account-balance">
+                        <CurrencyAmount amountMinor={account.balance_minor} currency={account.currency_code} minorUnits={currencyFor(account.currency_code)?.minor_units ?? 2} />
+                      </strong>
+                      {account.currency_code !== "BYN" && account.balance_byn_minor !== null && account.balance_byn_minor !== undefined && (
+                        <span className="account-equivalent">
+                          ≈ <CurrencyAmount amountMinor={account.balance_byn_minor} currency="BYN" minorUnits={2} />
+                          {account.balance_byn_rate_date && <small> · курс {dateLabel(account.balance_byn_rate_date)}</small>}
+                        </span>
+                      )}
+                      {account.currency_code !== "BYN" && (account.balance_byn_minor === null || account.balance_byn_minor === undefined) && (
+                        <span className="account-equivalent account-rate-missing">Нет курса для пересчёта</span>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>

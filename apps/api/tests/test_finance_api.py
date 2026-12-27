@@ -493,3 +493,70 @@ def test_effective_exchange_rate_supports_inverse_and_byn_cross_rates() -> None:
     assert abs(inverse - (Decimal("1") / Decimal("3.6"))) < Decimal("0.000000000001")
     assert cross is not None
     assert abs(cross - Decimal("1.2")) < Decimal("0.000000000001")
+
+
+
+def test_account_reporting_balance_uses_effective_historical_byn_rate() -> None:
+    rate_day = datetime.now(ZoneInfo("Europe/Minsk")).date()
+    eur_account = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "Евровый счёт",
+            "account_type": "bank",
+            "currency_code": "EUR",
+            "opening_balance_minor": 10_000,
+            "opening_date": rate_day.isoformat(),
+        },
+    )
+    with TestingSessionLocal() as db:
+        db.add(Currency(code="CAD", name="Канадский доллар", symbol_key="cad", minor_units=2))
+        db.commit()
+
+    unpriced_account = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "Счёт без курса",
+            "account_type": "bank",
+            "currency_code": "CAD",
+            "opening_balance_minor": 10_000,
+            "opening_date": rate_day.isoformat(),
+        },
+    )
+    assert eur_account.status_code == 201
+    assert unpriced_account.status_code == 201
+
+    with TestingSessionLocal() as db:
+        db.add_all(
+            [
+                ExchangeRate(
+                    base_currency="EUR",
+                    quote_currency="BYN",
+                    rate=Decimal("3.500000000000"),
+                    rate_date=datetime.combine(rate_day, time.min, tzinfo=timezone.utc),
+                    source="NBRB",
+                    is_manual_override=False,
+                ),
+                ExchangeRate(
+                    base_currency="EUR",
+                    quote_currency="BYN",
+                    rate=Decimal("3.750000000000"),
+                    rate_date=datetime.combine(rate_day, time.min, tzinfo=timezone.utc),
+                    source="manual",
+                    is_manual_override=True,
+                    note="Проверенный курс",
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.get("/api/v1/accounts")
+    assert response.status_code == 200
+    accounts = {item["id"]: item for item in response.json()}
+    eur = accounts[eur_account.json()["id"]]
+    unpriced = accounts[unpriced_account.json()["id"]]
+
+    assert eur["balance_minor"] == 10_000
+    assert eur["balance_byn_minor"] == 37_500
+    assert eur["balance_byn_rate_date"] == rate_day.isoformat()
+    assert eur["balance_byn_is_manual_override"] is True
+    assert unpriced["balance_byn_minor"] is None

@@ -36,6 +36,9 @@ class AccountRead(BaseModel):
     currency_code: str
     opening_balance_minor: int
     balance_minor: int
+    balance_byn_minor: int | None = None
+    balance_byn_rate_date: date | None = None
+    balance_byn_is_manual_override: bool | None = None
     opening_date: date
     is_active: bool
     notes: str | None
