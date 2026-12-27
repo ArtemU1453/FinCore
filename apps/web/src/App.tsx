@@ -1,36 +1,654 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+
+import { api, type Account, type AuthStatus, type Category, type Currency, type Transaction } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
+import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
+
+type View = "overview" | "transactions" | "settings";
+type TransactionType = "income" | "expense" | "transfer";
+
+function parseAmount(value: string, minorUnits: number, allowNegative = false): number {
+  const normalized = value.trim().replace(/\s/g, "").replace(",", ".");
+  const match = normalized.match(/^(-?)(\d+)(?:\.(\d*))?$/);
+  if (!match) throw new Error("Введите сумму в формате 1250,50.");
+
+  const [, sign, whole, fraction = ""] = match;
+  if (fraction.length > minorUnits) {
+    throw new Error(`Для этой валюты допустимо не более ${minorUnits} знаков после запятой.`);
+  }
+  if (sign && !allowNegative) throw new Error("Сумма должна быть положительной.");
+
+  const scale = 10n ** BigInt(minorUnits);
+  const fractionMinor = BigInt((fraction + "0".repeat(minorUnits)).slice(0, minorUnits) || "0");
+  const amount = BigInt(whole) * scale + fractionMinor;
+  const signed = sign ? -amount : amount;
+  const number = Number(signed);
+  if (!Number.isSafeInteger(number)) throw new Error("Слишком большая сумма.");
+  return number;
+}
+
+function localDateAndZone(now = new Date()): { localDate: string; timeZone: string } {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Minsk";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return {
+    localDate: `${values.year}-${values.month}-${values.day}`,
+    timeZone,
+  };
+}
+
+function dateLabel(value: string): string {
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(`${value}T12:00:00`));
+}
+
+function transactionLabel(type: TransactionType): string {
+  if (type === "income") return "Доход";
+  if (type === "expense") return "Расход";
+  return "Перевод";
+}
 
 export default function App() {
-  return (
-    <main className="app-shell">
-      <header className="topbar">
+  const [booting, setBooting] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [view, setView] = useState<View>("overview");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const [password, setPassword] = useState("");
+  const [setupMode, setSetupMode] = useState(false);
+
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [currencies, setCurrencies] = useState<Currency[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [passkeys, setPasskeys] = useState<Array<{
+    credential_id: string;
+    name: string;
+    device_type: string;
+    backed_up: boolean;
+    created_at: string;
+    last_used_at: string | null;
+  }>>([]);
+
+  const [showAccountForm, setShowAccountForm] = useState(false);
+  const [accountName, setAccountName] = useState("");
+  const [accountType, setAccountType] = useState("bank");
+  const [accountCurrency, setAccountCurrency] = useState("BYN");
+  const [openingBalance, setOpeningBalance] = useState("0");
+
+  const [showTransactionForm, setShowTransactionForm] = useState(false);
+  const [transactionType, setTransactionType] = useState<TransactionType>("expense");
+  const [accountId, setAccountId] = useState("");
+  const [targetAccountId, setTargetAccountId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [amount, setAmount] = useState("");
+  const [description, setDescription] = useState("");
+
+  const [showCategoryForm, setShowCategoryForm] = useState(false);
+  const [categoryName, setCategoryName] = useState("");
+  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");
+
+  const passkeySupported = useMemo(() => supportsPasskeys(), []);
+
+  const currencyFor = (code: string) => currencies.find((item) => item.code === code);
+  const selectedAccount = accounts.find((item) => item.id === accountId);
+  const selectedCurrency = currencyFor(selectedAccount?.currency_code ?? "BYN");
+  const totalBYN = accounts
+    .filter((account) => account.currency_code === "BYN")
+    .reduce((sum, account) => sum + account.balance_minor, 0);
+
+  async function loadDashboard() {
+    const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys] =
+      await Promise.all([
+        api.accounts(),
+        api.currencies(),
+        api.categories(),
+        api.transactions(),
+        api.passkeys(),
+      ]);
+    setAccounts(nextAccounts);
+    setCurrencies(nextCurrencies);
+    setCategories(nextCategories);
+    setTransactions(nextTransactions);
+    setPasskeys(nextPasskeys);
+    if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
+    if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
+  }
+
+  useEffect(() => {
+    let active = true;
+    async function bootstrap() {
+      try {
+        const status = await api.authStatus();
+        if (!active) return;
+        setAuthStatus(status);
+        setSetupMode(!status.owner_configured && status.setup_enabled);
+        try {
+          await api.authMe();
+          if (!active) return;
+          setAuthenticated(true);
+          await loadDashboard();
+        } catch {
+          if (active) setAuthenticated(false);
+        }
+      } catch (reason) {
+        if (active) setError(reason instanceof Error ? reason.message : "Не удалось подключиться к FinCore.");
+      } finally {
+        if (active) setBooting(false);
+      }
+    }
+    void bootstrap();
+    return () => {
+      active = false;
+    };
+    // Initial session check only. Dashboard refreshes are explicit after mutations.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function runAction(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Операция не выполнена.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishAuthentication() {
+    setAuthenticated(true);
+    await loadDashboard();
+    setView("overview");
+    setPassword("");
+  }
+
+  function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAction(async () => {
+      if (setupMode) await api.setup(password);
+      else await api.login(password);
+      await finishAuthentication();
+      if (setupMode) {
+        setAuthStatus({ owner_configured: true, setup_enabled: false });
+        setSetupMode(false);
+      }
+    });
+  }
+
+  function handlePasskeyLogin() {
+    void runAction(async () => {
+      await authenticateWithPasskey(
+        api.passkeyAuthenticationOptions,
+        api.verifyPasskeyAuthentication,
+      );
+      await finishAuthentication();
+    });
+  }
+
+  function handleLogout() {
+    void runAction(async () => {
+      await api.logout();
+      setAuthenticated(false);
+      setAccounts([]);
+      setTransactions([]);
+      setPasskeys([]);
+      setPassword("");
+    });
+  }
+
+  function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAction(async () => {
+      const currency = currencyFor(accountCurrency);
+      const minorUnits = currency?.minor_units ?? 2;
+      await api.createAccount({
+        name: accountName,
+        account_type: accountType,
+        currency_code: accountCurrency,
+        opening_balance_minor: parseAmount(openingBalance || "0", minorUnits, true),
+        opening_date: localDateAndZone().localDate,
+      });
+      setAccountName("");
+      setOpeningBalance("0");
+      setShowAccountForm(false);
+      await loadDashboard();
+    });
+  }
+
+  function handleCreateTransaction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAction(async () => {
+      if (!selectedAccount || !selectedCurrency) throw new Error("Выберите счёт.");
+      const now = new Date();
+      const { localDate, timeZone } = localDateAndZone(now);
+      const payload = {
+        transaction_type: transactionType,
+        account_id: accountId,
+        amount_minor: parseAmount(amount, selectedCurrency.minor_units),
+        currency_code: selectedAccount.currency_code,
+        occurred_at: now.toISOString(),
+        local_date: localDate,
+        time_zone: timeZone,
+        description: description.trim() || undefined,
+      };
+      if (transactionType === "transfer") {
+        if (!targetAccountId) throw new Error("Выберите счёт-получатель.");
+        await api.createTransaction({ ...payload, target_account_id: targetAccountId });
+      } else {
+        if (!categoryId) throw new Error("Выберите категорию.");
+        await api.createTransaction({ ...payload, category_id: categoryId });
+      }
+      setAmount("");
+      setDescription("");
+      setShowTransactionForm(false);
+      await loadDashboard();
+    });
+  }
+
+
+  function handleAddPasskey() {
+    void runAction(async () => {
+      await registerPasskey(api.passkeyRegistrationOptions, api.verifyPasskeyRegistration);
+      setPasskeys(await api.passkeys());
+    });
+  }
+
+  function handleDeletePasskey(credentialId: string) {
+    void runAction(async () => {
+      await api.deletePasskey(credentialId);
+      setPasskeys(await api.passkeys());
+    });
+  }
+
+  if (booting) {
+    return (
+      <main className="app-shell centered-state">
         <div className="brand-mark">F</div>
-        <div>
-          <p className="eyebrow">PERSONAL FINANCE</p>
-          <h1>FinCore</h1>
+        <p>Подключаем FinCore…</p>
+      </main>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <main className="app-shell auth-shell">
+        <header className="topbar">
+          <div className="brand-mark">F</div>
+          <div>
+            <p className="eyebrow">PERSONAL FINANCE</p>
+            <h1>FinCore</h1>
+          </div>
+        </header>
+
+        <section className="auth-card">
+          <p className="eyebrow">{setupMode ? "ПЕРВЫЙ ЗАПУСК" : "ЛИЧНОЕ ПРОСТРАНСТВО"}</p>
+          <h2>{setupMode ? "Создайте пароль владельца" : "Ваши финансы. Под вашим контролем."}</h2>
+          <p className="muted">
+            {setupMode
+              ? "Пароль будет использоваться для защищённого входа. Минимум 12 символов."
+              : "Войдите, чтобы открыть счета, операции и финансовую сводку."}
+          </p>
+
+          {authStatus && !authStatus.owner_configured && !authStatus.setup_enabled && (
+            <div className="notice">
+              Первичная настройка выключена. В закрытой среде временно включите
+              FINCORE_ALLOW_SETUP=true, создайте пароль владельца и сразу отключите настройку.
+            </div>
+          )}
+
+          <form className="form-stack" onSubmit={handlePasswordSubmit}>
+            <label>
+              Пароль
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                minLength={12}
+                maxLength={128}
+                autoComplete={setupMode ? "new-password" : "current-password"}
+                placeholder="Не менее 12 символов"
+                required
+              />
+            </label>
+            <button className="primary-button" type="submit" disabled={busy || password.length < 12}>
+              {busy ? "Подождите…" : setupMode ? "Создать защищённый доступ" : "Войти"}
+            </button>
+          </form>
+
+          {passkeySupported && authStatus?.owner_configured && (
+            <>
+              <div className="auth-divider"><span>или</span></div>
+              <button className="secondary-button" type="button" onClick={handlePasskeyLogin} disabled={busy}>
+                <span className="face-id-icon">◉</span>
+                Войти с Face ID / Passkey
+              </button>
+            </>
+          )}
+
+          {error && <p className="error-message" role="alert">{error}</p>}
+          <p className="security-note">Пароль хранится только в виде криптографического хеша. Биометрия остаётся на устройстве.</p>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="app-shell dashboard-shell">
+      <header className="dashboard-header">
+        <div className="brand-lockup">
+          <div className="brand-mark">F</div>
+          <div>
+            <p className="eyebrow">PERSONAL FINANCE</p>
+            <h1>FinCore</h1>
+          </div>
         </div>
+        <button className="icon-button" type="button" onClick={handleLogout} aria-label="Выйти" title="Выйти">
+          ↗
+        </button>
       </header>
 
-      <section className="welcome-card" aria-labelledby="welcome-title">
-        <p className="eyebrow">ФИНАНСОВАЯ СИСТЕМА</p>
-        <h2 id="welcome-title">Контроль начинается с точных данных.</h2>
-        <p className="muted">
-          Рабочий каркас приложения создан. Следующий этап — финансовое ядро,
-          счета и операции. Пока здесь нет фиктивных балансов и тестовых денег.
-        </p>
-        <div className="currency-preview">
-          <span className="muted">Базовая валюта</span>
-          <strong><CurrencyAmount amountMinor={125050} currency="BYN" /></strong>
-        </div>
-      </section>
+      <nav className="main-nav" aria-label="Разделы приложения">
+        <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
+        <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
+        <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
+      </nav>
 
-      <section className="status-panel" aria-label="Статус проекта">
-        <div className="status-dot" />
-        <div>
-          <strong>Основа приложения</strong>
-          <p className="muted">Интерфейсный каркас · данные ещё не подключены</p>
-        </div>
-      </section>
+      {error && <div className="inline-error" role="alert">{error}</div>}
+
+      {view === "overview" && (
+        <>
+          <section className="balance-card">
+            <div className="balance-card-top">
+              <p className="eyebrow">СУММАРНЫЙ ОСТАТОК В BYN</p>
+              <span className="live-indicator"><i /> Данные счетов</span>
+            </div>
+            <div className="total-balance">
+              <CurrencyAmount amountMinor={totalBYN} currency="BYN" minorUnits={2} />
+            </div>
+            <p className="balance-caption">
+              {accounts.length} {accounts.length === 1 ? "счёт" : "счетов"} · без пересчёта валют, для которых ещё не подключён курс
+            </p>
+            <div className="quick-actions">
+              <button className="primary-button" onClick={() => setShowTransactionForm(true)}>+ Новая операция</button>
+              <button className="glass-button" onClick={() => setShowAccountForm((value) => !value)}>Добавить счёт</button>
+            </div>
+          </section>
+
+          {showAccountForm && (
+            <section className="surface-card form-card">
+              <div className="section-heading">
+                <div><p className="eyebrow">НОВЫЙ СЧЁТ</p><h3>Добавить счёт</h3></div>
+                <button className="text-button" onClick={() => setShowAccountForm(false)}>Закрыть</button>
+              </div>
+              <form className="form-grid" onSubmit={handleCreateAccount}>
+                <label className="wide-field">Название
+                  <input value={accountName} onChange={(event) => setAccountName(event.target.value)} placeholder="Например, Основная карта" required maxLength={120} />
+                </label>
+                <label>Тип
+                  <select value={accountType} onChange={(event) => setAccountType(event.target.value)}>
+                    <option value="bank">Банковский</option>
+                    <option value="card">Карта</option>
+                    <option value="cash">Наличные</option>
+                    <option value="savings">Накопительный</option>
+                    <option value="other">Другой</option>
+                  </select>
+                </label>
+                <label>Валюта
+                  <select value={accountCurrency} onChange={(event) => setAccountCurrency(event.target.value)}>
+                    {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code} · {currency.name}</option>)}
+                  </select>
+                </label>
+                <label className="wide-field">Начальный остаток
+                  <input inputMode="decimal" value={openingBalance} onChange={(event) => setOpeningBalance(event.target.value)} placeholder="0,00" />
+                </label>
+                <button className="primary-button wide-field" type="submit" disabled={busy}>Сохранить счёт</button>
+              </form>
+            </section>
+          )}
+
+          <section className="section-block">
+            <div className="section-heading">
+              <div><p className="eyebrow">СТРУКТУРА ДЕНЕГ</p><h3>Мои счета</h3></div>
+              <button className="text-button" onClick={() => setShowAccountForm(true)}>+ Добавить</button>
+            </div>
+            {accounts.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-icon">＋</div>
+                <strong>Счетов пока нет</strong>
+                <p>Добавьте первый счёт и укажите фактический остаток.</p>
+                <button className="primary-button" onClick={() => setShowAccountForm(true)}>Добавить первый счёт</button>
+              </div>
+            ) : (
+              <div className="account-list">
+                {accounts.map((account) => (
+                  <article className="account-row" key={account.id}>
+                    <div className="account-icon">{account.account_type === "cash" ? "◌" : account.account_type === "savings" ? "⌑" : "▤"}</div>
+                    <div className="account-meta">
+                      <strong>{account.name}</strong>
+                      <span>{account.currency_code} · {accountTypeLabel(account.account_type)}</span>
+                    </div>
+                    <strong className="account-balance">
+                      <CurrencyAmount amountMinor={account.balance_minor} currency={account.currency_code} minorUnits={currencyFor(account.currency_code)?.minor_units ?? 2} />
+                    </strong>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="section-block">
+            <div className="section-heading">
+              <div><p className="eyebrow">ПОСЛЕДНИЕ ДВИЖЕНИЯ</p><h3>Недавние операции</h3></div>
+              <button className="text-button" onClick={() => setView("transactions")}>Все операции</button>
+            </div>
+            <TransactionList transactions={transactions.slice(0, 5)} currencies={currencies} accounts={accounts} />
+          </section>
+        </>
+      )}
+
+      {view === "transactions" && (
+        <>
+          <div className="page-title-row">
+            <div><p className="eyebrow">ФИНАНСОВАЯ ИСТОРИЯ</p><h2 className="page-title">Операции</h2></div>
+            <button className="primary-button" onClick={() => setShowTransactionForm(true)}>+ Добавить</button>
+          </div>
+          {showTransactionForm && (
+            <section className="surface-card form-card">
+              <div className="section-heading">
+                <div><p className="eyebrow">НОВАЯ ЗАПИСЬ</p><h3>Финансовая операция</h3></div>
+                <button className="text-button" onClick={() => setShowTransactionForm(false)}>Закрыть</button>
+              </div>
+              <form className="form-grid" onSubmit={handleCreateTransaction}>
+                <label className="wide-field">Тип операции
+                  <select
+                      value={transactionType}
+                      onChange={(event) => {
+                        setTransactionType(event.target.value as TransactionType);
+                        setCategoryId("");
+                        setShowCategoryForm(false);
+                      }}
+                    >
+                    <option value="expense">Расход</option>
+                    <option value="income">Доход</option>
+                    <option value="transfer">Перевод между своими счетами</option>
+                  </select>
+                </label>
+                <label className="wide-field">Счёт
+                  <select
+                    value={accountId}
+                    onChange={(event) => {
+                      setAccountId(event.target.value);
+                      setTargetAccountId("");
+                    }}
+                    required
+                  >
+                    <option value="">Выберите счёт</option>
+                    {accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency_code}</option>)}
+                  </select>
+                </label>
+                {transactionType === "transfer" ? (
+                  <label className="wide-field">Счёт-получатель
+                    <select value={targetAccountId} onChange={(event) => setTargetAccountId(event.target.value)} required>
+                      <option value="">Выберите счёт</option>
+                      {accounts.filter((account) => account.id !== accountId && account.currency_code === selectedAccount?.currency_code).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                    </select>
+                  </label>
+                ) : (
+                  <label className="wide-field">Категория
+                    <div className="select-with-action">
+                      <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required>
+                        <option value="">Выберите категорию</option>
+                        {categories.filter((category) => category.category_type === transactionType).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                      </select>
+                      <button className="small-add-button" type="button" onClick={() => { setNewCategoryType(transactionType); setShowCategoryForm((value) => !value); }}>+</button>
+                    </div>
+                  </label>
+                )}
+                <label className="wide-field">Сумма ({selectedAccount?.currency_code ?? "BYN"})
+                  <input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0,00" required />
+                </label>
+                <label className="wide-field">Комментарий
+                  <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Необязательно" maxLength={240} />
+                </label>
+                {showCategoryForm && transactionType !== "transfer" && (
+                  <div className="nested-form wide-field">
+                    <label>Новая категория
+                      <input value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder="Название категории" required />
+                    </label>
+                    <button className="secondary-button" type="button" onClick={() => setShowCategoryForm(false)}>Отмена</button>
+                    <button className="primary-button" type="button" onClick={() => {
+                      if (!categoryName.trim()) { setError("Введите название категории."); return; }
+                      void runAction(async () => {
+                        const category = await api.createCategory({ name: categoryName, category_type: newCategoryType });
+                        setCategories((current) => [...current, category]);
+                        setCategoryId(category.id);
+                        setCategoryName("");
+                        setShowCategoryForm(false);
+                      });
+                    }}>Создать категорию</button>
+                  </div>
+                )}
+                <button className="primary-button wide-field" type="submit" disabled={busy || accounts.length === 0}>Провести операцию</button>
+                <p className="form-hint wide-field">Переводы между своими счетами не учитываются как доход или расход.</p>
+              </form>
+            </section>
+          )}
+          <TransactionList transactions={transactions} currencies={currencies} accounts={accounts} />
+        </>
+      )}
+
+      {view === "settings" && (
+        <>
+          <div className="page-title-row">
+            <div><p className="eyebrow">БЕЗОПАСНОСТЬ</p><h2 className="page-title">Настройки</h2></div>
+          </div>
+          <section className="surface-card settings-card">
+            <div className="section-heading">
+              <div><p className="eyebrow">БЫСТРЫЙ ВХОД</p><h3>Face ID и Passkey</h3></div>
+              <span className="status-pill">{passkeys.length} активных</span>
+            </div>
+            <p className="muted">Passkey позволяет входить через Face ID на iPhone или биометрию совместимого устройства. Биометрические данные не передаются FinCore.</p>
+            {!passkeySupported && <p className="notice">Этот браузер или режим подключения не поддерживает WebAuthn. Для Passkey нужен HTTPS или localhost.</p>}
+            {passkeySupported && <button className="primary-button settings-action" onClick={handleAddPasskey} disabled={busy}>＋ Добавить Face ID / Passkey</button>}
+            {passkeys.length > 0 && (
+              <div className="passkey-list">
+                {passkeys.map((passkey) => (
+                  <div className="passkey-row" key={passkey.credential_id}>
+                    <div className="account-icon">◉</div>
+                    <div className="account-meta">
+                      <strong>{passkey.name}</strong>
+                      <span>{passkey.device_type.replace("_", " ")} · добавлен {dateLabel(passkey.created_at.slice(0, 10))}</span>
+                    </div>
+                    <button className="text-button danger-text" onClick={() => handleDeletePasskey(passkey.credential_id)}>Удалить</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+          <section className="surface-card settings-card">
+            <p className="eyebrow">ОСНОВНЫЕ ПАРАМЕТРЫ</p>
+            <h3>Валюта отчётности</h3>
+            <div className="setting-value"><CurrencyAmount amountMinor={0} currency="BYN" minorUnits={2} /><span>Белорусский рубль</span></div>
+            <p className="muted">Все сводные отчёты будут приводиться к BYN. Остатки в других валютах показываются отдельно, пока не подключён исторический курс.</p>
+          </section>
+          <button className="secondary-button logout-button" onClick={handleLogout} disabled={busy}>Выйти из FinCore</button>
+        </>
+      )}
+
+      <footer className="app-footer">FinCore · личная финансовая система</footer>
     </main>
+  );
+}
+
+function accountTypeLabel(type: string): string {
+  const labels: Record<string, string> = {
+    bank: "Банк",
+    card: "Карта",
+    cash: "Наличные",
+    savings: "Накопительный",
+    other: "Другой",
+  };
+  return labels[type] ?? type;
+}
+
+function TransactionList({
+  transactions,
+  currencies,
+  accounts,
+}: {
+  transactions: Transaction[];
+  currencies: Currency[];
+  accounts: Account[];
+}) {
+  if (transactions.length === 0) {
+    return (
+      <div className="empty-state compact-empty">
+        <strong>Операций пока нет</strong>
+        <p>Добавьте доход, расход или перевод, чтобы начать историю.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="transaction-list">
+      {transactions.map((transaction) => {
+        const movement = transaction.movements[0];
+        const account = accounts.find((item) => item.id === movement?.account_id);
+        const currency = currencies.find((item) => item.code === movement?.currency_code);
+        const amountMinor = movement?.amount_minor ?? 0;
+        const isIncome = transaction.transaction_type === "income";
+        const isTransfer = transaction.transaction_type === "transfer";
+        return (
+          <article className="transaction-row" key={transaction.id}>
+            <div className={isIncome ? "transaction-icon income-icon" : isTransfer ? "transaction-icon transfer-icon" : "transaction-icon expense-icon"}>
+              {isIncome ? "↙" : isTransfer ? "⇄" : "↗"}
+            </div>
+            <div className="transaction-meta">
+              <strong>{transaction.description || transactionLabel(transaction.transaction_type)}</strong>
+              <span>{dateLabel(transaction.local_date)} · {account?.name ?? transactionLabel(transaction.transaction_type)}</span>
+            </div>
+            <div className={isIncome ? "transaction-amount positive" : isTransfer ? "transaction-amount" : "transaction-amount negative"}>
+              <CurrencyAmount
+                amountMinor={Math.abs(amountMinor)}
+                currency={movement?.currency_code ?? "BYN"}
+                minorUnits={currency?.minor_units ?? 2}
+              />
+            </div>
+          </article>
+        );
+      })}
+    </div>
   );
 }

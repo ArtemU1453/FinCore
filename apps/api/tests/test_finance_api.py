@@ -219,3 +219,17 @@ def test_owner_setup_requires_explicit_enable(monkeypatch) -> None:
         json={"password": "AnotherStrongPassphrase#2026"},
     )
     assert response.status_code == 403
+
+
+
+def test_categories_can_be_created_and_listed() -> None:
+    response = client.post(
+        "/api/v1/categories",
+        json={"name": "Продукты", "category_type": "expense"},
+    )
+    assert response.status_code == 201
+    assert response.json()["name"] == "Продукты"
+
+    categories = client.get("/api/v1/categories")
+    assert categories.status_code == 200
+    assert categories.json()[0]["category_type"] == "expense"
