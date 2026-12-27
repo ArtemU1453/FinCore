@@ -49,7 +49,7 @@
 - PostgreSQL в локальном Docker Compose.
 - GitHub Actions: lint, typecheck, unit tests.
 - `.env.example`, безопасная конфигурация без секретов.
-Критерий: чистый checkout запускается по инструкции; CI проходит. Статус на 27.12.2026: код каркаса добавлен, CI создан, проверки TypeScript и сборка клиента, а также Ruff и pytest API прошли в GitHub Actions.
+Критерий: чистый checkout запускается по инструкции; CI проходит. Статус на 27.12.2026: каркас добавлен, GitHub Actions проверил TypeScript, сборку клиента, Ruff и pytest API; проверки прошли.
 
 ### Этап 2 — схема БД и финансовое ядро
 Работы:
