@@ -1,0 +1,170 @@
+from datetime import date, datetime, timezone
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.api.deps import get_db
+from app.db.base import Base
+from app.main import app
+from app.models.ledger import Category, Currency
+
+engine = create_engine(
+    "sqlite://",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def override_get_db():
+    with TestingSessionLocal() as db:
+        yield db
+
+
+app.dependency_overrides[get_db] = override_get_db
+client = TestClient(app)
+
+
+def setup_function() -> None:
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        db.add_all(
+            [
+                Currency(code="BYN", name="Белорусский рубль", symbol_key="byn", minor_units=2),
+                Currency(code="EUR", name="Евро", symbol_key="eur", minor_units=2),
+            ]
+        )
+        db.commit()
+
+
+def teardown_module() -> None:
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=engine)
+
+
+def create_account(name: str = "Основной счёт") -> str:
+    response = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": name,
+            "account_type": "bank",
+            "currency_code": "BYN",
+            "opening_balance_minor": 100_000,
+            "opening_date": date.today().isoformat(),
+        },
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def test_create_account_returns_opening_balance() -> None:
+    account_id = create_account()
+    response = client.get("/api/v1/accounts")
+
+    assert response.status_code == 200
+    assert response.json()[0]["id"] == account_id
+    assert response.json()[0]["balance_minor"] == 100_000
+
+
+def test_expense_decreases_balance_and_is_categorized() -> None:
+    account_id = create_account()
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(Category(id=category_id, name="Продукты", category_type="expense"))
+        db.commit()
+
+    response = client.post(
+        "/api/v1/transactions",
+        json={
+            "transaction_type": "expense",
+            "account_id": account_id,
+            "amount_minor": 12_500,
+            "currency_code": "BYN",
+            "category_id": str(category_id),
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "local_date": date.today().isoformat(),
+            "time_zone": "Europe/Minsk",
+            "description": "Покупка продуктов",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "posted"
+    assert response.json()["movements"][0]["amount_minor"] == -12_500
+    assert client.get("/api/v1/accounts").json()[0]["balance_minor"] == 87_500
+
+
+def test_transfer_moves_money_without_changing_combined_balance() -> None:
+    source_id = create_account("Текущий")
+    target_response = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "Накопительный",
+            "account_type": "savings",
+            "currency_code": "BYN",
+            "opening_balance_minor": 25_000,
+            "opening_date": date.today().isoformat(),
+        },
+    )
+    target_id = target_response.json()["id"]
+
+    response = client.post(
+        "/api/v1/transactions",
+        json={
+            "transaction_type": "transfer",
+            "account_id": source_id,
+            "target_account_id": target_id,
+            "amount_minor": 10_000,
+            "currency_code": "BYN",
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "local_date": date.today().isoformat(),
+            "time_zone": "Europe/Minsk",
+        },
+    )
+
+    assert response.status_code == 201
+    assert len(response.json()["movements"]) == 2
+    account_rows = client.get("/api/v1/accounts").json()
+    balances = {item["name"]: item["balance_minor"] for item in account_rows}
+    assert balances == {"Накопительный": 35_000, "Текущий": 90_000}
+    assert sum(balances.values()) == 125_000
+
+
+def test_transaction_rejects_local_date_timezone_mismatch() -> None:
+    account_id = create_account()
+    response = client.post(
+        "/api/v1/transactions",
+        json={
+            "transaction_type": "expense",
+            "account_id": account_id,
+            "amount_minor": 100,
+            "currency_code": "BYN",
+            "category_id": str(uuid4()),
+            "occurred_at": "2026-12-27T23:30:00+00:00",
+            "local_date": "2026-12-27",
+            "time_zone": "Europe/Minsk",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_transaction_rejects_mismatched_account_currency() -> None:
+    account_id = create_account()
+    response = client.post(
+        "/api/v1/transactions",
+        json={
+            "transaction_type": "expense",
+            "account_id": account_id,
+            "amount_minor": 100,
+            "currency_code": "EUR",
+            "category_id": str(uuid4()),
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "local_date": date.today().isoformat(),
+            "time_zone": "Europe/Minsk",
+        },
+    )
+    assert response.status_code == 422
