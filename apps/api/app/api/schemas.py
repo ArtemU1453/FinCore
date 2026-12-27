@@ -401,6 +401,7 @@ class ReceiptConfirmCreate(BaseModel):
 
 class ReceiptItemRead(BaseModel):
     id: UUID
+    version: int
     position: int
     name: str
     quantity: Decimal
@@ -415,6 +416,7 @@ class ReceiptItemRead(BaseModel):
 
 class ReceiptRead(BaseModel):
     id: UUID
+    version: int
     attachment_id: UUID
     original_filename: str
     content_type: str
