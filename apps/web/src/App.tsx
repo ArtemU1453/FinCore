@@ -205,6 +205,7 @@ export default function App() {
   ).length;
 
   async function loadDashboard(): Promise<boolean> {
+    let loadedFromServer = false;
     try {
       const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics, nextReceipts] =
         await Promise.all([
@@ -237,7 +238,7 @@ export default function App() {
         setCache("analytics", nextAnalytics),
         setCache("receipts", nextReceipts),
       ]);
-      return true;
+      loadedFromServer = true;
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
     } catch (reason) {
@@ -268,11 +269,11 @@ export default function App() {
       setBudgets(cachedBudgets ?? []);
       setReceipts(cachedReceipts ?? []);
       setAnalytics(cachedAnalytics);
-      return false;
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
     }
     setPendingTransactions(await listPendingTransactions());
+    return loadedFromServer;
   }
 
   async function syncRemoteChanges() {
