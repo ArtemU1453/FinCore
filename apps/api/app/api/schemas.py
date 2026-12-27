@@ -1,8 +1,9 @@
 from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class AccountCreate(BaseModel):
@@ -12,6 +13,19 @@ class AccountCreate(BaseModel):
     opening_balance_minor: int = 0
     opening_date: date
     notes: str | None = Field(default=None, max_length=4000)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("name must contain non-whitespace characters")
+        return normalized
+
+    @field_validator("currency_code")
+    @classmethod
+    def normalize_currency_code(cls, value: str) -> str:
+        return value.upper()
 
 
 class AccountRead(BaseModel):
@@ -38,12 +52,33 @@ class TransactionCreate(BaseModel):
     time_zone: str = Field(min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=240)
 
+    @field_validator("currency_code")
+    @classmethod
+    def normalize_currency_code(cls, value: str) -> str:
+        return value.upper()
+
+    @field_validator("time_zone")
+    @classmethod
+    def validate_time_zone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("time_zone must be a valid IANA timezone") from exc
+        return value
+
     @field_validator("occurred_at")
     @classmethod
     def occurred_at_must_be_timezone_aware(cls, value: datetime) -> datetime:
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("occurred_at must include a timezone offset")
         return value
+
+    @model_validator(mode="after")
+    def local_date_must_match_timezone(self) -> "TransactionCreate":
+        local_occurred_date = self.occurred_at.astimezone(ZoneInfo(self.time_zone)).date()
+        if local_occurred_date != self.local_date:
+            raise ValueError("local_date must match occurred_at in the supplied time_zone")
+        return self
 
 
 class MovementRead(BaseModel):
