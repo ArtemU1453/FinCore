@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-BACKUP_FILE="\${1:?Usage: verify-postgres-backup.sh /backups/file.dump.age}"
-: "\${BACKUP_AGE_IDENTITY_FILE:?Set BACKUP_AGE_IDENTITY_FILE to the mounted age identity file}"
+BACKUP_FILE="${1:?Usage: verify-postgres-backup.sh /backups/file.dump.age}"
+: "${BACKUP_AGE_IDENTITY_FILE:?Set BACKUP_AGE_IDENTITY_FILE to the mounted age identity file}"
 
 if [[ ! -f "$BACKUP_FILE" ]]; then
   echo "Backup file not found: $BACKUP_FILE" >&2
@@ -21,14 +21,14 @@ fi
 temporary_dump="$(mktemp)"
 temporary_files_archive=""
 cleanup() {
-  rm -f "$temporary_dump" "\${temporary_files_archive:-}"
+  rm -f "$temporary_dump" "${temporary_files_archive:-}"
 }
 trap cleanup EXIT
 
 age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" "$BACKUP_FILE" > "$temporary_dump"
 pg_restore --list "$temporary_dump" >/dev/null
 
-files_backup_file="\${BACKUP_FILE%.dump.age}.files.tar.gz.age"
+files_backup_file="${BACKUP_FILE%.dump.age}.files.tar.gz.age"
 if [[ -f "$files_backup_file" ]]; then
   if [[ -f "$files_backup_file.sha256" ]]; then
     (cd "$(dirname "$files_backup_file")" && sha256sum -c "$(basename "$files_backup_file").sha256")
