@@ -838,7 +838,7 @@ export default function App() {
             <p className="eyebrow">ОСНОВНЫЕ ПАРАМЕТРЫ</p>
             <h3>Валюта отчётности</h3>
             <div className="setting-value"><CurrencyAmount amountMinor={0} currency="BYN" minorUnits={2} /><span>Белорусский рубль</span></div>
-            <p className="muted">Все сводные отчёты будут приводиться к BYN. Для поддерживаемых валют используются официальные и ручные исторические курсы.</p>
+            <p className="muted">После реализации сводных отчётов суммы в других валютах будут пересчитываться в BYN по официальным или ручным историческим курсам.</p>
           </section>
           <section className="surface-card settings-card">
             <p className="eyebrow">ВАШИ ДАННЫЕ</p>
