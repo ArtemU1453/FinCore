@@ -346,7 +346,9 @@ class ReceiptItem(Base):
     unit_price_minor: Mapped[int | None] = mapped_column(BigInteger)
     discount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     total_minor: Mapped[int | None] = mapped_column(BigInteger)
-    category_id: Mapped[UUID | None] = mapped_column(ForeignKey("categories.id", ondelete="RESTRICT"))
+    category_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT")
+    )
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
 
     receipt: Mapped["Receipt"] = relationship(back_populates="items")
