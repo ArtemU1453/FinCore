@@ -168,8 +168,8 @@ export default function App() {
     setPendingTransactions(await listPendingTransactions());
   }
 
-  async function syncPendingQueue() {
-    if (!navigator.onLine) return;
+  async function syncPendingQueue(force = false) {
+    if (!navigator.onLine || (!authenticated && !force)) return;
     const pending = await listPendingTransactions();
     let hasSynced = false;
     for (const item of pending) {
@@ -178,6 +178,12 @@ export default function App() {
         await removePendingTransaction(item.idempotencyKey);
         hasSynced = true;
       } catch (reason) {
+        if (reason instanceof ApiError && reason.status === 401) {
+          setAuthenticated(false);
+          await clearCache();
+          setError("Сессия истекла. Войдите снова, чтобы продолжить синхронизацию. Очередь операций сохранена.");
+          break;
+        }
         const message = reason instanceof Error ? reason.message : "Не удалось синхронизировать операцию.";
         await markPendingAttempt(item, message);
         break;
@@ -199,7 +205,7 @@ export default function App() {
           if (!active) return;
           setAuthenticated(true);
           await loadDashboard();
-          await syncPendingQueue();
+          await syncPendingQueue(true);
         } catch {
           if (active) setAuthenticated(false);
         }
@@ -232,7 +238,7 @@ export default function App() {
   async function finishAuthentication() {
     setAuthenticated(true);
     await loadDashboard();
-    await syncPendingQueue();
+    await syncPendingQueue(true);
     setView("overview");
     setPassword("");
   }
