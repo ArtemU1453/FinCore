@@ -1993,6 +1993,11 @@ def confirm_receipt(
         return _receipt_payload(db, receipt)
     if receipt.status == "rejected":
         raise HTTPException(status_code=409, detail="Отклонённый чек нельзя провести.")
+    if not payload.reviewed:
+        raise HTTPException(
+            status_code=422,
+            detail="Перед проведением подтвердите проверку всех данных и товарных позиций чека.",
+        )
     if (
         receipt.purchased_at is None
         or receipt.local_date is None
