@@ -1135,6 +1135,7 @@ def test_receipt_review_confirms_itemized_expense_once(
     )
     assert upload.status_code == 201
     receipt_id = upload.json()["id"]
+    version = upload.json()["version"]
     account_id = create_account("Покупки по чекам")
     food_id = uuid4()
     household_id = uuid4()
@@ -1151,6 +1152,7 @@ def test_receipt_review_confirms_itemized_expense_once(
     local_date = purchased_at.astimezone(ZoneInfo("Europe/Minsk")).date()
     updated = client.patch(
         f"/api/v1/receipts/{receipt_id}",
+        headers={"If-Match": str(version)},
         json={
             "merchant_name": "Магазин у дома",
             "purchased_at": purchased_at.isoformat(),
@@ -1161,12 +1163,14 @@ def test_receipt_review_confirms_itemized_expense_once(
         },
     )
     assert updated.status_code == 200
+    version = updated.json()["version"]
     with TestingSessionLocal() as db:
         saved_receipt = db.get(Receipt, UUID(receipt_id))
         assert saved_receipt is not None
         assert saved_receipt.version == 2
     first_item = client.post(
         f"/api/v1/receipts/{receipt_id}/items",
+        headers={"If-Match": str(version)},
         json={
             "name": "Молоко",
             "quantity": "2",
@@ -1178,8 +1182,10 @@ def test_receipt_review_confirms_itemized_expense_once(
         },
     )
     assert first_item.status_code == 200
+    version = first_item.json()["version"]
     second_item = client.post(
         f"/api/v1/receipts/{receipt_id}/items",
+        headers={"If-Match": str(version)},
         json={
             "name": "Хлеб",
             "quantity": "1",
@@ -1191,35 +1197,51 @@ def test_receipt_review_confirms_itemized_expense_once(
         },
     )
     assert second_item.status_code == 200
+    version = second_item.json()["version"]
+
+    stale_update = client.patch(
+        f"/api/v1/receipts/{receipt_id}",
+        headers={"If-Match": str(version - 2)},
+        json={"merchant_name": "Старая версия"},
+    )
+    assert stale_update.status_code == 409
 
     unreviewed = client.post(
         f"/api/v1/receipts/{receipt_id}/confirm",
+        headers={"If-Match": str(version)},
         json={"account_id": account_id},
     )
     assert unreviewed.status_code == 422
 
     mismatch = client.patch(
         f"/api/v1/receipts/{receipt_id}",
+        headers={"If-Match": str(version)},
         json={"total_minor": 14_000},
     )
     assert mismatch.status_code == 200
+    version = mismatch.json()["version"]
     invalid_confirm = client.post(
         f"/api/v1/receipts/{receipt_id}/confirm",
+        headers={"If-Match": str(version)},
         json={"account_id": account_id, "reviewed": True},
     )
     assert invalid_confirm.status_code == 422
 
     corrected = client.patch(
         f"/api/v1/receipts/{receipt_id}",
+        headers={"If-Match": str(version)},
         json={"total_minor": 15_000},
     )
     assert corrected.status_code == 200
+    version = corrected.json()["version"]
     confirmed = client.post(
         f"/api/v1/receipts/{receipt_id}/confirm",
+        headers={"If-Match": str(version)},
         json={"account_id": account_id, "reviewed": True},
     )
     repeated = client.post(
         f"/api/v1/receipts/{receipt_id}/confirm",
+        headers={"If-Match": str(version)},
         json={"account_id": account_id, "reviewed": True},
     )
     assert confirmed.status_code == 200
@@ -1244,6 +1266,7 @@ def test_receipt_review_confirms_itemized_expense_once(
 
     forbidden_update = client.patch(
         f"/api/v1/receipts/{receipt_id}",
+        headers={"If-Match": str(version + 1)},
         json={"merchant_name": "Изменение после проведения"},
     )
     assert forbidden_update.status_code == 409
@@ -1323,12 +1346,15 @@ def test_receipt_category_correction_is_learned_and_scoped_to_merchant(
     )
     assert upload.status_code == 201
     receipt_id = upload.json()["id"]
+    version = upload.json()["version"]
     merchant = "Супермаркет У дома"
     updated = client.patch(
         f"/api/v1/receipts/{receipt_id}",
+        headers={"If-Match": str(version)},
         json={"merchant_name": merchant},
     )
     assert updated.status_code == 200
+    version = updated.json()["version"]
 
     first_category_id = uuid4()
     corrected_category_id = uuid4()
@@ -1351,14 +1377,17 @@ def test_receipt_category_correction_is_learned_and_scoped_to_merchant(
 
     created = client.post(
         f"/api/v1/receipts/{receipt_id}/items",
+        headers={"If-Match": str(version)},
         json={"name": "Средство для посуды", "category_id": str(first_category_id)},
     )
     assert created.status_code == 200
+    version = created.json()["version"]
     item_id = created.json()["items"][0]["id"]
     assert created.json()["items"][0]["category_source"] == "user"
 
     corrected = client.patch(
         f"/api/v1/receipts/{receipt_id}/items/{item_id}",
+        headers={"If-Match": str(version)},
         json={"category_id": str(corrected_category_id)},
     )
     assert corrected.status_code == 200
@@ -1418,18 +1447,24 @@ def test_receipt_analysis_applies_learned_category_over_ai_suggestion(
     )
     assert first_upload.status_code == 201
     first_receipt_id = first_upload.json()["id"]
+    version = first_upload.json()["version"]
     assert client.patch(
         f"/api/v1/receipts/{first_receipt_id}",
+        headers={"If-Match": str(version)},
         json={"merchant_name": merchant},
     ).status_code == 200
+    version += 1
     created_item = client.post(
         f"/api/v1/receipts/{first_receipt_id}/items",
+        headers={"If-Match": str(version)},
         json={"name": "Средство для посуды", "category_id": str(first_category_id)},
     )
     assert created_item.status_code == 200
+    version = created_item.json()["version"]
     item_id = created_item.json()["items"][0]["id"]
     correction = client.patch(
         f"/api/v1/receipts/{first_receipt_id}/items/{item_id}",
+        headers={"If-Match": str(version)},
         json={"category_id": str(corrected_category_id)},
     )
     assert correction.status_code == 200
