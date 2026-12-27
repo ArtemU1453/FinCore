@@ -300,6 +300,7 @@ class Receipt(Base):
     ocr_error: Mapped[str | None] = mapped_column(Text)
     ai_model: Mapped[str | None] = mapped_column(String(80))
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    analysis_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     recognition_data: Mapped[dict | None] = mapped_column(JSONB)
     transaction_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("transactions.id", ondelete="RESTRICT"), unique=True
