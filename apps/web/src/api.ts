@@ -38,6 +38,27 @@ export type Category = {
   is_active: boolean;
 };
 
+export type ExchangeRate = {
+  id: string;
+  base_currency: string;
+  quote_currency: string;
+  rate: string;
+  rate_date: string;
+  source: string;
+  is_manual_override: boolean;
+  note: string | null;
+  created_at: string;
+};
+
+export type ExchangeRateSyncResult = {
+  provider: string;
+  received: number;
+  inserted: number;
+  updated: number;
+  skipped: number;
+  latest_rate_date: string | null;
+};
+
 export type Transaction = {
   id: string;
   transaction_type: "income" | "expense" | "transfer";
@@ -106,6 +127,20 @@ async function downloadExport(format: "json" | "csv"): Promise<{ blob: Blob; fil
 
 export const api = {
   downloadExport,
+  exchangeRates: (asOf?: string) =>
+    request<ExchangeRate[]>(`/exchange-rates${asOf ? `?as_of=${encodeURIComponent(asOf)}` : ""}`),
+  syncExchangeRates: () =>
+    request<ExchangeRateSyncResult>("/exchange-rates/sync", { method: "POST" }),
+  createExchangeRateOverride: (payload: {
+    base_currency: string;
+    rate: string;
+    rate_date: string;
+    note?: string;
+  }) =>
+    request<ExchangeRate>("/exchange-rates/overrides", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   authStatus: () => request<AuthStatus>("/auth/status"),
   authMe: () => request<{ authenticated: boolean; owner_configured: boolean }>("/auth/me"),
   setup: (password: string) =>
