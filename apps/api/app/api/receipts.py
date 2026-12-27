@@ -339,6 +339,7 @@ def confirm_receipt(
         for item in receipt.items
     ]
     db.add(transaction)
+    db.flush()
     receipt.transaction_id = transaction.id
     receipt.status = "posted"
     db.commit()
