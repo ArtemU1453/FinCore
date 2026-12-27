@@ -1904,7 +1904,13 @@ function ReceiptItemEditor({
         <div className="receipt-item-main">
           <strong>{item.name}</strong>
           <span>{item.quantity} {item.unit ?? ""} · {categoryName}</span>
-          {item.confidence !== null && item.confidence !== undefined && (
+          {item.category_source === "rule" && (
+            <span className="receipt-confidence">Категория по вашему правилу</span>
+          )}
+          {item.category_source === "user" && (
+            <span className="receipt-confidence">Категория подтверждена вами</span>
+          )}
+          {item.category_source === "ai" && item.confidence !== null && item.confidence !== undefined && (
             <span className={Number(item.confidence) < 0.75 ? "receipt-confidence-low" : "receipt-confidence"}>
               Уверенность AI: {Math.round(Number(item.confidence) * 100)}%
             </span>

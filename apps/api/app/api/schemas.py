@@ -409,6 +409,7 @@ class ReceiptItemRead(BaseModel):
     discount_minor: int
     total_minor: int | None
     category_id: UUID | None
+    category_source: str | None
     confidence: Decimal | None
 
 

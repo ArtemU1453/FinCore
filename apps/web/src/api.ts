@@ -80,6 +80,7 @@ export type ReceiptItem = {
   discount_minor: number;
   total_minor: number | null;
   category_id: string | null;
+  category_source: "ai" | "user" | "rule" | null;
   confidence: string | number | null;
 };
 

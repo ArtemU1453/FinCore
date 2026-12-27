@@ -337,6 +337,10 @@ class ReceiptItem(Base):
             name="ck_receipt_item_total_nonnegative",
         ),
         CheckConstraint("position >= 0", name="ck_receipt_item_position_nonnegative"),
+        CheckConstraint(
+            "category_source IS NULL OR category_source IN ('ai', 'user', 'rule')",
+            name="ck_receipt_item_category_source",
+        ),
         Index("ix_receipt_items_receipt_position", "receipt_id", "position"),
     )
 
@@ -355,5 +359,35 @@ class ReceiptItem(Base):
         ForeignKey("categories.id", ondelete="RESTRICT")
     )
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    category_source: Mapped[str | None] = mapped_column(String(16))
 
     receipt: Mapped["Receipt"] = relationship(back_populates="items")
+
+
+class ReceiptItemCategoryRule(Base):
+    __tablename__ = "receipt_item_category_rules"
+    __table_args__ = (
+        UniqueConstraint("name_key", "merchant_key", name="uq_receipt_category_rule_name_merchant"),
+        CheckConstraint(
+            "confirmation_count > 0",
+            name="ck_receipt_category_rule_confirmation_count",
+        ),
+        Index("ix_receipt_category_rule_lookup", "merchant_key", "name_key"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    name_key: Mapped[str] = mapped_column(String(240), nullable=False)
+    merchant_key: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    category_id: Mapped[UUID] = mapped_column(
+        ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False
+    )
+    confirmation_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )

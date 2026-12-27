@@ -16,11 +16,21 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.api import routes as api_routes
 from app.api.deps import get_db
 from app.db.base import Base
 from app.main import app
-from app.models.ledger import Account, Category, CategoryAllocation, Currency, ExchangeRate
+from app.models.ledger import (
+    Account,
+    Category,
+    CategoryAllocation,
+    Currency,
+    ExchangeRate,
+    ReceiptItemCategoryRule,
+)
 from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
+from app.services.receipt_ai import ReceiptAIResult
+from app.services.receipt_learning import find_receipt_category_rule
 
 engine = create_engine(
     "sqlite://",
@@ -1226,3 +1236,165 @@ def test_s3_storage_requires_bucket(monkeypatch) -> None:
     monkeypatch.delenv("FINCORE_S3_BUCKET", raising=False)
     with pytest.raises(RuntimeError, match="FINCORE_S3_BUCKET"):
         receipt_storage.read_receipt_file("0" * 32 + ".pdf")
+
+
+def test_receipt_category_correction_is_learned_and_scoped_to_merchant(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
+    upload = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("receipt.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
+    )
+    assert upload.status_code == 201
+    receipt_id = upload.json()["id"]
+    merchant = "Супермаркет У дома"
+    updated = client.patch(
+        f"/api/v1/receipts/{receipt_id}",
+        json={"merchant_name": merchant},
+    )
+    assert updated.status_code == 200
+
+    first_category_id = uuid4()
+    corrected_category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add_all(
+            [
+                Category(
+                    id=first_category_id,
+                    name="Продукты",
+                    category_type="expense",
+                ),
+                Category(
+                    id=corrected_category_id,
+                    name="Бытовая химия",
+                    category_type="expense",
+                ),
+            ]
+        )
+        db.commit()
+
+    created = client.post(
+        f"/api/v1/receipts/{receipt_id}/items",
+        json={"name": "Средство для посуды", "category_id": str(first_category_id)},
+    )
+    assert created.status_code == 200
+    item_id = created.json()["items"][0]["id"]
+    assert created.json()["items"][0]["category_source"] == "user"
+
+    corrected = client.patch(
+        f"/api/v1/receipts/{receipt_id}/items/{item_id}",
+        json={"category_id": str(corrected_category_id)},
+    )
+    assert corrected.status_code == 200
+    assert corrected.json()["items"][0]["category_source"] == "user"
+
+    with TestingSessionLocal() as db:
+        rule = db.query(ReceiptItemCategoryRule).one()
+        assert rule.name_key == "средство для посуды"
+        assert rule.merchant_key == "супермаркет у дома"
+        assert rule.category_id == corrected_category_id
+        assert rule.confirmation_count == 1
+
+        match = find_receipt_category_rule(
+            db,
+            item_name="  СРЕДСТВО   ДЛЯ ПОСУДЫ ",
+            merchant_name="СУПЕРМАРКЕТ У ДОМА",
+        )
+        assert match is not None
+        assert match.category_id == corrected_category_id
+
+        other_merchant_match = find_receipt_category_rule(
+            db,
+            item_name="Средство для посуды",
+            merchant_name="Другой магазин",
+        )
+        assert other_merchant_match is None
+
+
+def test_receipt_analysis_applies_learned_category_over_ai_suggestion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
+    merchant = "Супермаркет У дома"
+    first_category_id = uuid4()
+    corrected_category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add_all(
+            [
+                Category(
+                    id=first_category_id,
+                    name="Продукты",
+                    category_type="expense",
+                ),
+                Category(
+                    id=corrected_category_id,
+                    name="Бытовая химия",
+                    category_type="expense",
+                ),
+            ]
+        )
+        db.commit()
+
+    first_upload = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("first.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
+    )
+    assert first_upload.status_code == 201
+    first_receipt_id = first_upload.json()["id"]
+    assert client.patch(
+        f"/api/v1/receipts/{first_receipt_id}",
+        json={"merchant_name": merchant},
+    ).status_code == 200
+    created_item = client.post(
+        f"/api/v1/receipts/{first_receipt_id}/items",
+        json={"name": "Средство для посуды", "category_id": str(first_category_id)},
+    )
+    assert created_item.status_code == 200
+    item_id = created_item.json()["items"][0]["id"]
+    correction = client.patch(
+        f"/api/v1/receipts/{first_receipt_id}/items/{item_id}",
+        json={"category_id": str(corrected_category_id)},
+    )
+    assert correction.status_code == 200
+
+    second_upload = client.post(
+        "/api/v1/receipts/upload",
+        files={"file": ("second.jpg", b"\xff\xd8\xffsecond-image-data", "image/jpeg")},
+    )
+    assert second_upload.status_code == 201
+    monkeypatch.setattr(
+        api_routes,
+        "analyze_receipt",
+        lambda *_args: ReceiptAIResult(
+            data={
+                "merchant_name": merchant,
+                "purchase_date": None,
+                "purchase_time": None,
+                "currency_code": "BYN",
+                "total": "1.00",
+                "items": [
+                    {
+                        "name": "Средство для посуды",
+                        "quantity": "1",
+                        "unit": "шт.",
+                        "unit_price": "1.00",
+                        "discount": "0",
+                        "total": "1.00",
+                        "category_id": str(first_category_id),
+                        "confidence": 0.96,
+                    }
+                ],
+                "warnings": [],
+            },
+            model="test-model",
+            response_id="test-response",
+        ),
+    )
+    analyzed = client.post(f"/api/v1/receipts/{second_upload.json()['id']}/analyze")
+    assert analyzed.status_code == 200
+    item = analyzed.json()["items"][0]
+    assert item["category_id"] == str(corrected_category_id)
+    assert item["category_source"] == "rule"
