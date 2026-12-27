@@ -122,9 +122,9 @@ export default function App() {
   const [showBudgetForm, setShowBudgetForm] = useState(false);
   const [budgetName, setBudgetName] = useState("");
   const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");
-  const [budgetMonth, setBudgetMonth] = useState(() => dateInTimeZone("Europe/Minsk").slice(0, 7));
-  const [budgetStartDate, setBudgetStartDate] = useState(() => monthRange(dateInTimeZone("Europe/Minsk").slice(0, 7)).start);
-  const [budgetEndDate, setBudgetEndDate] = useState(() => monthRange(dateInTimeZone("Europe/Minsk").slice(0, 7)).end);
+  const [budgetMonth, setBudgetMonth] = useState(() => dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 7));
+  const [budgetStartDate, setBudgetStartDate] = useState(() => monthRange(dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 7)).start);
+  const [budgetEndDate, setBudgetEndDate] = useState(() => monthRange(dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 7)).end);
   const [budgetCurrency, setBudgetCurrency] = useState("BYN");
   const [budgetTotalLimit, setBudgetTotalLimit] = useState("");
   const [budgetLines, setBudgetLines] = useState<BudgetLineDraft[]>([{ categoryId: "", amount: "" }]);
@@ -161,7 +161,7 @@ export default function App() {
 
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [categoryName, setCategoryName] = useState("");
-  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");\n\n  const [showBudgetForm, setShowBudgetForm] = useState(false);\n  const [budgetName, setBudgetName] = useState("Бюджет на месяц");\n  const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");\n  const [budgetMonth, setBudgetMonth] = useState(() => dateInTimeZone("Europe/Minsk").slice(0, 7));\n  const [budgetStart, setBudgetStart] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetEnd, setBudgetEnd] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetCurrency, setBudgetCurrency] = useState("BYN");\n  const [budgetTotal, setBudgetTotal] = useState("");\n  const [budgetCategoryId, setBudgetCategoryId] = useState("");\n  const [budgetCategoryLimit, setBudgetCategoryLimit] = useState("");
+  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");\n\n  const [showBudgetForm, setShowBudgetForm] = useState(false);\n  const [budgetName, setBudgetName] = useState("Бюджет на месяц");\n  const [budgetPeriodType, setBudgetPeriodType] = useState<"monthly" | "custom">("monthly");\n  const [budgetMonth, setBudgetMonth] = useState(() => dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 7));\n  const [budgetStart, setBudgetStart] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetEnd, setBudgetEnd] = useState(() => dateInTimeZone("Europe/Minsk"));\n  const [budgetCurrency, setBudgetCurrency] = useState("BYN");\n  const [budgetTotal, setBudgetTotal] = useState("");\n  const [budgetCategoryId, setBudgetCategoryId] = useState("");\n  const [budgetCategoryLimit, setBudgetCategoryLimit] = useState("");
 
   const passkeySupported = useMemo(() => supportsPasskeys(), []);
 
@@ -976,7 +976,7 @@ export default function App() {
                         setBudgetStartDate(range.start);
                         setBudgetEndDate(range.end);
                       } else {
-                        const today = dateInTimeZone("Europe/Minsk");
+                        const today = dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
                         setBudgetStartDate(today);
                         setBudgetEndDate(today);
                       }
@@ -997,6 +997,7 @@ export default function App() {
                       type="month"
                       value={budgetMonth}
                       onChange={(event) => {
+                        if (!event.target.value) return;
                         setBudgetMonth(event.target.value);
                         const range = monthRange(event.target.value);
                         setBudgetStartDate(range.start);
