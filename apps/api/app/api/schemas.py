@@ -133,7 +133,6 @@ class CategoryRead(BaseModel):
 
 class ExchangeRateOverrideCreate(BaseModel):
     base_currency: str = Field(min_length=3, max_length=3)
-    rate: Decimal = Field(gt=0, max_digits=24, decimal_places=12)
     rate_date: date
     note: str | None = Field(default=None, max_length=500)
 
