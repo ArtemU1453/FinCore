@@ -5,8 +5,8 @@ Revises:
 Create Date: 2026-12-27
 """
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0001_initial_ledger"
@@ -30,12 +30,22 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         sa.Column("name", sa.String(length=120), nullable=False),
         sa.Column("account_type", sa.String(length=16), nullable=False),
-        sa.Column("currency_code", sa.String(length=3), sa.ForeignKey("currencies.code"), nullable=False),
+        sa.Column(
+            "currency_code",
+            sa.String(length=3),
+            sa.ForeignKey("currencies.code"),
+            nullable=False,
+        ),
         sa.Column("opening_balance_minor", sa.BigInteger(), nullable=False, server_default="0"),
         sa.Column("opening_date", sa.Date(), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("notes", sa.Text()),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
         sa.Column("version", sa.BigInteger(), nullable=False, server_default="1"),
         sa.CheckConstraint(
             "account_type IN ('bank', 'cash', 'card', 'savings', 'other')",
@@ -56,24 +66,44 @@ def upgrade() -> None:
         sa.Column("posted_at", sa.DateTime(timezone=True)),
         sa.Column("version", sa.BigInteger(), nullable=False, server_default="1"),
         sa.CheckConstraint(
-            "transaction_type IN ('income', 'expense', 'transfer', 'fx_exchange', 'refund', 'adjustment')",
+            (
+                "transaction_type IN ("
+                "'income', 'expense', 'transfer', 'fx_exchange', 'refund', 'adjustment')"
+            ),
             name="ck_transaction_type",
         ),
         sa.CheckConstraint("status IN ('draft', 'posted', 'voided')", name="ck_transaction_status"),
-        sa.CheckConstraint("source IN ('manual', 'receipt', 'import', 'system')", name="ck_transaction_source"),
+        sa.CheckConstraint(
+            "source IN ('manual', 'receipt', 'import', 'system')",
+            name="ck_transaction_source",
+        ),
     )
     op.create_index("ix_transactions_local_date", "transactions", ["local_date"])
     op.create_table(
         "account_movements",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("transaction_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("transactions.id", ondelete="RESTRICT"), nullable=False),
-        sa.Column("account_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("accounts.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column(
+            "transaction_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("transactions.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
+        sa.Column(
+            "account_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("accounts.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
         sa.Column("amount_minor", sa.BigInteger(), nullable=False),
         sa.Column("currency_code", sa.String(length=3), sa.ForeignKey("currencies.code"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.CheckConstraint("amount_minor <> 0", name="ck_movement_nonzero"),
     )
-    op.create_index("ix_movements_account_transaction", "account_movements", ["account_id", "transaction_id"])
+    op.create_index(
+        "ix_movements_account_transaction",
+        "account_movements",
+        ["account_id", "transaction_id"],
+    )
     op.create_table(
         "categories",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
@@ -88,7 +118,12 @@ def upgrade() -> None:
         "category_allocations",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
         sa.Column("transaction_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("transactions.id", ondelete="RESTRICT"), nullable=False),
-        sa.Column("category_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column(
+            "category_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("categories.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
         sa.Column("direction", sa.String(length=8), nullable=False),
         sa.Column("amount_minor", sa.BigInteger(), nullable=False),
         sa.Column("currency_code", sa.String(length=3), sa.ForeignKey("currencies.code"), nullable=False),
@@ -98,8 +133,18 @@ def upgrade() -> None:
     op.create_table(
         "exchange_rates",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("base_currency", sa.String(length=3), sa.ForeignKey("currencies.code"), nullable=False),
-        sa.Column("quote_currency", sa.String(length=3), sa.ForeignKey("currencies.code"), nullable=False),
+        sa.Column(
+            "base_currency",
+            sa.String(length=3),
+            sa.ForeignKey("currencies.code"),
+            nullable=False,
+        ),
+        sa.Column(
+            "quote_currency",
+            sa.String(length=3),
+            sa.ForeignKey("currencies.code"),
+            nullable=False,
+        ),
         sa.Column("rate", sa.Numeric(24, 12), nullable=False),
         sa.Column("rate_date", sa.DateTime(timezone=True), nullable=False),
         sa.Column("source", sa.String(length=64), nullable=False),
