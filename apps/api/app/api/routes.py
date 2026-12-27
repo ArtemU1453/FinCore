@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -42,6 +43,51 @@ router = APIRouter(
     tags=["finance"],
     dependencies=[Depends(require_auth)],
 )
+
+
+def _account_reporting_values(
+    db: Session,
+    account: Account,
+    balance_minor: int,
+    as_of: date,
+) -> tuple[int | None, date | None, bool | None]:
+    if account.currency_code == "BYN":
+        return balance_minor, as_of, False
+
+    currency = db.get(Currency, account.currency_code)
+    reporting_currency = db.get(Currency, "BYN")
+    if currency is None or reporting_currency is None:
+        return None, None, None
+
+    end_exclusive = datetime.combine(
+        as_of + timedelta(days=1),
+        time.min,
+        tzinfo=timezone.utc,
+    )
+    rate = db.scalar(
+        select(ExchangeRate)
+        .where(
+            ExchangeRate.base_currency == account.currency_code,
+            ExchangeRate.quote_currency == "BYN",
+            ExchangeRate.rate_date < end_exclusive,
+        )
+        .order_by(
+            ExchangeRate.rate_date.desc(),
+            ExchangeRate.is_manual_override.desc(),
+            ExchangeRate.created_at.desc(),
+        )
+        .limit(1)
+    )
+    if rate is None:
+        return None, None, None
+
+    source_major = Decimal(balance_minor) / (Decimal(10) ** currency.minor_units)
+    target_minor = (
+        source_major
+        * rate.rate
+        * (Decimal(10) ** reporting_currency.minor_units)
+    ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    return int(target_minor), rate.rate_date.date(), rate.is_manual_override
 
 
 def _account_balance(db: Session, account: Account) -> int:
@@ -219,20 +265,30 @@ def list_accounts(db: Session = Depends(get_db)) -> list[dict[str, object]]:
     accounts = db.scalars(
         select(Account).where(Account.is_active.is_(True)).order_by(Account.name)
     ).all()
-    return [
-        {
-            "id": account.id,
-            "name": account.name,
-            "account_type": account.account_type,
-            "currency_code": account.currency_code,
-            "opening_balance_minor": account.opening_balance_minor,
-            "balance_minor": _account_balance(db, account),
-            "opening_date": account.opening_date,
-            "is_active": account.is_active,
-            "notes": account.notes,
-        }
-        for account in accounts
-    ]
+    as_of = datetime.now(ZoneInfo("Europe/Minsk")).date()
+    result = []
+    for account in accounts:
+        balance_minor = _account_balance(db, account)
+        balance_byn_minor, rate_date, is_manual = _account_reporting_values(
+            db, account, balance_minor, as_of
+        )
+        result.append(
+            {
+                "id": account.id,
+                "name": account.name,
+                "account_type": account.account_type,
+                "currency_code": account.currency_code,
+                "opening_balance_minor": account.opening_balance_minor,
+                "balance_minor": balance_minor,
+                "balance_byn_minor": balance_byn_minor,
+                "balance_byn_rate_date": rate_date,
+                "balance_byn_is_manual_override": is_manual,
+                "opening_date": account.opening_date,
+                "is_active": account.is_active,
+                "notes": account.notes,
+            }
+        )
+    return result
 
 
 @router.post("/accounts", response_model=AccountRead, status_code=status.HTTP_201_CREATED)
@@ -255,6 +311,9 @@ def create_account(
     db.add(account)
     db.commit()
     db.refresh(account)
+    balance_byn_minor, rate_date, is_manual = _account_reporting_values(
+        db, account, account.opening_balance_minor, datetime.now(ZoneInfo("Europe/Minsk")).date()
+    )
     return {
         "id": account.id,
         "name": account.name,
@@ -262,6 +321,9 @@ def create_account(
         "currency_code": account.currency_code,
         "opening_balance_minor": account.opening_balance_minor,
         "balance_minor": account.opening_balance_minor,
+        "balance_byn_minor": balance_byn_minor,
+        "balance_byn_rate_date": rate_date,
+        "balance_byn_is_manual_override": is_manual,
         "opening_date": account.opening_date,
         "is_active": account.is_active,
         "notes": account.notes,
