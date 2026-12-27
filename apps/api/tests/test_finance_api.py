@@ -697,7 +697,8 @@ def test_fx_exchange_rejects_same_currency_accounts_and_missing_fee_category() -
 
 
 def test_monthly_budget_tracks_expenses_and_category_limits() -> None:
-    today = datetime.now(ZoneInfo("Europe/Minsk")).date()    start_date = today.replace(day=1)
+    today = datetime.now(ZoneInfo("Europe/Minsk")).date()
+    start_date = today.replace(day=1)
     end_date = today.replace(day=calendar.monthrange(today.year, today.month)[1])
     account_id = create_account("Бюджетный счёт")
     category_id = uuid4()
@@ -1046,7 +1047,8 @@ def test_receipt_review_confirms_itemized_expense_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))    upload = client.post(
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
+    upload = client.post(
         "/api/v1/receipts/upload",
         files={"file": ("receipt.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
     )
