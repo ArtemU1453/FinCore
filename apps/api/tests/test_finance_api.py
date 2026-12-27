@@ -87,6 +87,7 @@ def test_expense_decreases_balance_and_is_categorized() -> None:
 
     response = client.post(
         "/api/v1/transactions",
+        headers={"Idempotency-Key": str(uuid4())},
         json={
             "transaction_type": "expense",
             "account_id": account_id,
@@ -122,6 +123,7 @@ def test_transfer_moves_money_without_changing_combined_balance() -> None:
 
     response = client.post(
         "/api/v1/transactions",
+        headers={"Idempotency-Key": str(uuid4())},
         json={
             "transaction_type": "transfer",
             "account_id": source_id,
@@ -146,6 +148,7 @@ def test_transaction_rejects_local_date_timezone_mismatch() -> None:
     account_id = create_account()
     response = client.post(
         "/api/v1/transactions",
+        headers={"Idempotency-Key": str(uuid4())},
         json={
             "transaction_type": "expense",
             "account_id": account_id,
@@ -164,6 +167,7 @@ def test_transaction_rejects_mismatched_account_currency() -> None:
     account_id = create_account()
     response = client.post(
         "/api/v1/transactions",
+        headers={"Idempotency-Key": str(uuid4())},
         json={
             "transaction_type": "expense",
             "account_id": account_id,
@@ -233,3 +237,57 @@ def test_categories_can_be_created_and_listed() -> None:
     categories = client.get("/api/v1/categories")
     assert categories.status_code == 200
     assert categories.json()[0]["category_type"] == "expense"
+
+
+
+def test_transaction_idempotency_prevents_duplicate_posting() -> None:
+    account_id = create_account()
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(Category(id=category_id, name="Транспорт", category_type="expense"))
+        db.commit()
+
+    payload = {
+        "transaction_type": "expense",
+        "account_id": account_id,
+        "amount_minor": 5_500,
+        "currency_code": "BYN",
+        "category_id": str(category_id),
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "local_date": date.today().isoformat(),
+        "time_zone": "Europe/Minsk",
+        "description": "Такси",
+    }
+    headers = {"Idempotency-Key": "offline-operation-00000001"}
+
+    first = client.post("/api/v1/transactions", headers=headers, json=payload)
+    second = client.post("/api/v1/transactions", headers=headers, json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert first.json()["id"] == second.json()["id"]
+    assert client.get("/api/v1/accounts").json()[0]["balance_minor"] == 94_500
+
+
+def test_idempotency_key_cannot_be_reused_for_different_payload() -> None:
+    account_id = create_account()
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(Category(id=category_id, name="Связь", category_type="expense"))
+        db.commit()
+
+    headers = {"Idempotency-Key": "offline-operation-00000002"}
+    payload = {
+        "transaction_type": "expense",
+        "account_id": account_id,
+        "amount_minor": 1_000,
+        "currency_code": "BYN",
+        "category_id": str(category_id),
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "local_date": date.today().isoformat(),
+        "time_zone": "Europe/Minsk",
+    }
+    assert client.post("/api/v1/transactions", headers=headers, json=payload).status_code == 201
+    payload["amount_minor"] = 2_000
+    response = client.post("/api/v1/transactions", headers=headers, json=payload)
+    assert response.status_code == 409
