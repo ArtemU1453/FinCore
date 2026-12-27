@@ -323,9 +323,16 @@ export default function App() {
         throw new Error("Выберите категорию.");
       }
 
-      if (navigator.onLine) {
-        await api.createTransaction(transactionPayload, idempotencyKey);
-      } else {
+      let queuedLocally = !navigator.onLine;
+      if (!queuedLocally) {
+        try {
+          await api.createTransaction(transactionPayload, idempotencyKey);
+        } catch (reason) {
+          if (reason instanceof ApiError && reason.status < 500) throw reason;
+          queuedLocally = true;
+        }
+      }
+      if (queuedLocally) {
         await enqueueTransaction({
           idempotencyKey,
           payload: transactionPayload,
