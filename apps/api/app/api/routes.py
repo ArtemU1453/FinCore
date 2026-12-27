@@ -2,6 +2,7 @@ import csv
 import hashlib
 import io
 import json
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
@@ -30,6 +31,8 @@ from app.domain.ledger import build_transfer_movements
 from app.models.ledger import (
     Account,
     AccountMovement,
+    Budget,
+    BudgetLimit,
     Category,
     CategoryAllocation,
     Currency,
@@ -37,7 +40,11 @@ from app.models.ledger import (
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
-from app.services.exchange_rates import NBRBRateProviderError, sync_nbrb_rates
+from app.services.exchange_rates import (
+    NBRBRateProviderError,
+    get_effective_rate,
+    sync_nbrb_rates,
+)
 
 router = APIRouter(
     prefix="/api/v1",
@@ -217,6 +224,196 @@ def create_exchange_rate_override(
     db.commit()
     db.refresh(item)
     return _exchange_rate_payload(item)
+
+
+
+
+def _budget_usage_percent(spent_minor: int, limit_minor: int) -> str:
+    if limit_minor <= 0:
+        return "0.00"
+    return str(
+        (Decimal(spent_minor) * Decimal("100") / Decimal(limit_minor)).quantize(
+            Decimal("0.01"),
+            rounding=ROUND_HALF_UP,
+        )
+    )
+
+
+def _budget_report(db: Session, budget: Budget) -> dict[str, object]:
+    budget_currency = db.get(Currency, budget.currency_code)
+    if budget_currency is None:
+        raise HTTPException(status_code=409, detail="Валюта бюджета больше не доступна.")
+
+    category_limits = {item.category_id: item for item in budget.limits}
+    spent_by_category: dict[UUID, int] = defaultdict(int)
+    total_spent_minor = 0
+    unconverted_allocations = 0
+
+    expense_rows = db.execute(
+        select(CategoryAllocation, Transaction)
+        .join(Transaction, Transaction.id == CategoryAllocation.transaction_id)
+        .where(
+            CategoryAllocation.direction == "expense",
+            Transaction.status == "posted",
+            Transaction.local_date >= budget.start_date,
+            Transaction.local_date <= budget.end_date,
+        )
+        .order_by(Transaction.local_date, Transaction.created_at, Transaction.id)
+    ).all()
+
+    for allocation, transaction in expense_rows:
+        source_currency = db.get(Currency, allocation.currency_code)
+        if source_currency is None:
+            unconverted_allocations += 1
+            continue
+        rate = get_effective_rate(
+            db,
+            allocation.currency_code,
+            budget.currency_code,
+            transaction.local_date,
+        )
+        if rate is None:
+            unconverted_allocations += 1
+            continue
+        source_major = Decimal(allocation.amount_minor) / (
+            Decimal(10) ** source_currency.minor_units
+        )
+        converted_minor = (
+            source_major
+            * rate
+            * (Decimal(10) ** budget_currency.minor_units)
+        ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        converted_value = int(converted_minor)
+        total_spent_minor += converted_value
+        spent_by_category[allocation.category_id] += converted_value
+
+    limit_lines: list[dict[str, object]] = []
+    for category_id, limit in category_limits.items():
+        category = db.get(Category, category_id)
+        category_name = category.name if category is not None else "Категория удалена"
+        spent = spent_by_category.get(category_id, 0)
+        limit_lines.append(
+            {
+                "category_id": category_id,
+                "category_name": category_name,
+                "limit_minor": limit.limit_minor,
+                "spent_minor": spent,
+                "remaining_minor": limit.limit_minor - spent,
+                "usage_percent": _budget_usage_percent(spent, limit.limit_minor),
+            }
+        )
+    limit_lines.sort(key=lambda item: str(item["category_name"]).casefold())
+
+    total_remaining = (
+        budget.total_limit_minor - total_spent_minor
+        if budget.total_limit_minor is not None
+        else None
+    )
+    return {
+        "id": budget.id,
+        "name": budget.name,
+        "period_type": budget.period_type,
+        "start_date": budget.start_date,
+        "end_date": budget.end_date,
+        "currency_code": budget.currency_code,
+        "total_limit_minor": budget.total_limit_minor,
+        "total_spent_minor": total_spent_minor,
+        "total_remaining_minor": total_remaining,
+        "usage_percent": (
+            _budget_usage_percent(total_spent_minor, budget.total_limit_minor)
+            if budget.total_limit_minor is not None
+            else None
+        ),
+        "unconverted_allocations": unconverted_allocations,
+        "is_complete": unconverted_allocations == 0,
+        "is_active": budget.is_active,
+        "limits": limit_lines,
+    }
+
+
+@router.get("/budgets", response_model=list[BudgetRead])
+def list_budgets(db: Session = Depends(get_db)) -> list[dict[str, object]]:
+    budgets = db.scalars(
+        select(Budget)
+        .options(selectinload(Budget.limits))
+        .where(Budget.is_active.is_(True))
+        .order_by(Budget.start_date.desc(), Budget.created_at.desc())
+    ).all()
+    return [_budget_report(db, budget) for budget in budgets]
+
+
+@router.post(
+    "/budgets",
+    response_model=BudgetRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_budget(
+    payload: BudgetCreate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    currency = db.get(Currency, payload.currency_code)
+    if currency is None or not currency.is_active:
+        raise HTTPException(status_code=422, detail="Валюта бюджета неизвестна или отключена.")
+
+    categories: dict[UUID, Category] = {}
+    for item in payload.limits:
+        category = db.get(Category, item.category_id)
+        if category is None or not category.is_active:
+            raise HTTPException(
+                status_code=422,
+                detail="Одна из категорий бюджета не найдена или отключена.",
+            )
+        if category.category_type != "expense":
+            raise HTTPException(
+                status_code=422,
+                detail="Бюджет можно назначать только на категории расходов.",
+            )
+        categories[category.id] = category
+
+    budget = Budget(
+        name=payload.name,
+        period_type=payload.period_type,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        currency_code=payload.currency_code,
+        total_limit_minor=payload.total_limit_minor,
+        is_active=True,
+    )
+    budget.limits = [
+        BudgetLimit(category_id=item.category_id, limit_minor=item.limit_minor)
+        for item in payload.limits
+    ]
+    db.add(budget)
+    db.commit()
+    budget = db.scalar(
+        select(Budget)
+        .options(selectinload(Budget.limits))
+        .where(Budget.id == budget.id)
+    )
+    return _budget_report(db, budget)
+
+
+@router.get("/budgets/{budget_id}", response_model=BudgetRead)
+def get_budget(budget_id: UUID, db: Session = Depends(get_db)) -> dict[str, object]:
+    budget = db.scalar(
+        select(Budget)
+        .options(selectinload(Budget.limits))
+        .where(Budget.id == budget_id)
+    )
+    if budget is None:
+        raise HTTPException(status_code=404, detail="Бюджет не найден.")
+    return _budget_report(db, budget)
+
+
+@router.delete("/budgets/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
+def archive_budget(budget_id: UUID, db: Session = Depends(get_db)) -> Response:
+    budget = db.get(Budget, budget_id)
+    if budget is None:
+        raise HTTPException(status_code=404, detail="Бюджет не найден.")
+    budget.is_active = False
+    budget.version += 1
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/categories", response_model=list[CategoryRead])
