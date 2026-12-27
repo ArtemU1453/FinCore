@@ -82,7 +82,10 @@ def _consume_challenge(
         .with_for_update()
     )
     if record is None or record.purpose != purpose:
-        raise HTTPException(status_code=400, detail="WebAuthn challenge отсутствует или уже использован.")
+        raise HTTPException(
+            status_code=400,
+            detail="WebAuthn challenge отсутствует или уже использован.",
+        )
 
     expires_at = record.expires_at
     if expires_at.tzinfo is None:
@@ -93,7 +96,10 @@ def _consume_challenge(
         raise HTTPException(status_code=400, detail="Срок действия WebAuthn challenge истёк.")
 
     if record.auth_session_id != auth_session_id:
-        raise HTTPException(status_code=403, detail="WebAuthn challenge не принадлежит этой сессии.")
+        raise HTTPException(
+            status_code=403,
+            detail="WebAuthn challenge не принадлежит этой сессии.",
+        )
 
     challenge = record.challenge
     db.delete(record)
@@ -198,7 +204,10 @@ def verify_registration(
             require_user_verification=True,
         )
     except Exception as exc:
-        raise HTTPException(status_code=400, detail="Не удалось проверить регистрацию Passkey.") from exc
+        raise HTTPException(
+            status_code=400,
+            detail="Не удалось проверить регистрацию Passkey.",
+        ) from exc
 
     credential_id = bytes_to_base64url(verification.credential_id)
     if db.scalar(
