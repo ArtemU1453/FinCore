@@ -542,3 +542,21 @@ select { appearance: auto; }
   font-size: 11px;
   font-weight: 700;
 }
+
+
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.export-actions .primary-button,
+.export-actions .secondary-button {
+  min-height: 44px;
+}
+@media (max-width: 520px) {
+  .export-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+}
