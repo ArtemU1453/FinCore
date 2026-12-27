@@ -178,7 +178,10 @@ def acknowledge_sync_cursor(
 ) -> dict[str, object]:
     client = db.get(SyncClient, payload.device_id)
     if client is None:
-        raise HTTPException(status_code=404, detail="Устройство не зарегистрировано для синхронизации.")
+        raise HTTPException(
+            status_code=404,
+            detail="Устройство не зарегистрировано для синхронизации.",
+        )
     server_cursor = int(db.scalar(select(func.coalesce(func.max(SyncChange.cursor), 0))) or 0)
     if payload.cursor > server_cursor:
         raise HTTPException(
