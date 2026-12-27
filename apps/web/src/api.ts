@@ -1,0 +1,138 @@
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api/v1";
+
+export type AuthStatus = {
+  owner_configured: boolean;
+  setup_enabled: boolean;
+};
+
+export type Currency = {
+  code: string;
+  name: string;
+  symbol_key: string;
+  minor_units: number;
+};
+
+export type Account = {
+  id: string;
+  name: string;
+  account_type: string;
+  currency_code: string;
+  opening_balance_minor: number;
+  balance_minor: number;
+  opening_date: string;
+  is_active: boolean;
+  notes: string | null;
+};
+
+export type Category = {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  category_type: "income" | "expense";
+  icon: string | null;
+  is_active: boolean;
+};
+
+export type Transaction = {
+  id: string;
+  transaction_type: "income" | "expense" | "transfer";
+  status: string;
+  occurred_at: string;
+  local_date: string;
+  time_zone: string;
+  description: string | null;
+  movements: Array<{
+    account_id: string;
+    amount_minor: number;
+    currency_code: string;
+  }>;
+};
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...init.headers,
+    },
+  });
+
+  if (!response.ok) {
+    let message = `Ошибка запроса: ${response.status}`;
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (body.detail) message = body.detail;
+    } catch {
+      // Keep the HTTP status message when the response has no JSON body.
+    }
+    throw new Error(message);
+  }
+
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const api = {
+  authStatus: () => request<AuthStatus>("/auth/status"),
+  authMe: () => request<{ authenticated: boolean; owner_configured: boolean }>("/auth/me"),
+  setup: (password: string) =>
+    request<{ authenticated: boolean }>("/auth/setup", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  login: (password: string) =>
+    request<{ authenticated: boolean }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  logout: () =>
+    request<{ authenticated: boolean }>("/auth/logout", { method: "POST" }),
+  currencies: () => request<Currency[]>("/currencies"),
+  accounts: () => request<Account[]>("/accounts"),
+  createAccount: (payload: {
+    name: string;
+    account_type: string;
+    currency_code: string;
+    opening_balance_minor: number;
+    opening_date: string;
+  }) =>
+    request<Account>("/accounts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  categories: () => request<Category[]>("/categories"),
+  createCategory: (payload: { name: string; category_type: "income" | "expense" }) =>
+    request<Category>("/categories", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  transactions: () => request<Transaction[]>("/transactions?limit=30&offset=0"),
+  createTransaction: (payload: {
+    transaction_type: "income" | "expense" | "transfer";
+    account_id: string;
+    target_account_id?: string;
+    amount_minor: number;
+    currency_code: string;
+    category_id?: string;
+    occurred_at: string;
+    local_date: string;
+    time_zone: string;
+    description?: string;
+  }) =>
+    request<Transaction>("/transactions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  passkeys: () =>
+    request<Array<{
+      credential_id: string;
+      name: string;
+      device_type: string;
+      backed_up: boolean;
+      created_at: string;
+      last_used_at: string | null;
+    }>>("/auth/passkeys"),
+  deletePasskey: (credentialId: string) =>
+    request<void>(`/auth/passkeys/${encodeURIComponent(credentialId)}`, { method: "DELETE" }),
+};
