@@ -128,7 +128,8 @@
 - Этап 2: SQLAlchemy-модель, начальная Alembic-миграция, тесты базовых правил ledger и конфигурация пакета прошли GitHub Actions; PR #1 объединён в `main`.
 - Этап 3a: API счетов и ручных доходов/расходов/переводов объединён в `main` после успешных Ruff, pytest, TypeScript и build в GitHub Actions (PR #2).
 - Этап 3b: парольная авторизация одного владельца, Argon2id, хешированные серверные сессии и защита финансовых маршрутов объединены в `main` после успешных Ruff, pytest, TypeScript и build в GitHub Actions (PR #3).
-- Этап 3c: серверные Passkey/WebAuthn для платформенной биометрии (Face ID/Touch ID/Windows Hello) реализуются в `feature/05-passkeys-faceid`; далее потребуется связать их с экраном входа и настройками PWA.
+- Этап 3c: серверные Passkey/WebAuthn для платформенной биометрии объединены в `main` после успешных Ruff, pytest, TypeScript и build в GitHub Actions (PR #4).
+- Этап 4: интеграция мобильного интерфейса с авторизацией, Passkey, счетами, категориями и операциями реализуется в `feature/06-mobile-finance-ui`.
 
 ## 4. Обязательные тестовые сценарии
 
