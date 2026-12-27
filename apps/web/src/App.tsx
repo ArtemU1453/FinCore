@@ -746,15 +746,19 @@ export default function App() {
                       onChange={(event) => {
                         setTransactionType(event.target.value as TransactionType);
                         setCategoryId("");
+                        setFeeCategoryId("");
+                        setTargetAmount("");
+                        setFeeAmount("");
                         setShowCategoryForm(false);
                       }}
                     >
                     <option value="expense">Расход</option>
                     <option value="income">Доход</option>
                     <option value="transfer">Перевод между своими счетами</option>
+                    <option value="exchange">Обмен валют</option>
                   </select>
                 </label>
-                <label className="wide-field">Счёт
+                <label className="wide-field">{transactionType === "exchange" ? "Счёт списания" : "Счёт"}
                   <select
                     value={accountId}
                     onChange={(event) => {
@@ -767,11 +771,17 @@ export default function App() {
                     {accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency_code}</option>)}
                   </select>
                 </label>
-                {transactionType === "transfer" ? (
-                  <label className="wide-field">Счёт-получатель
+                {(transactionType === "transfer" || transactionType === "exchange") ? (
+                  <label className="wide-field">{transactionType === "exchange" ? "Счёт зачисления" : "Счёт-получатель"}
                     <select value={targetAccountId} onChange={(event) => setTargetAccountId(event.target.value)} required>
                       <option value="">Выберите счёт</option>
-                      {accounts.filter((account) => account.id !== accountId && account.currency_code === selectedAccount?.currency_code).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                      {accounts.filter((account) =>
+                        account.id !== accountId && (
+                          transactionType === "exchange"
+                            ? account.currency_code !== selectedAccount?.currency_code
+                            : account.currency_code === selectedAccount?.currency_code
+                        )
+                      ).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency_code}</option>)}
                     </select>
                   </label>
                 ) : (
@@ -785,13 +795,29 @@ export default function App() {
                     </div>
                   </label>
                 )}
-                <label className="wide-field">Сумма ({selectedAccount?.currency_code ?? "BYN"})
+                <label className="wide-field">{transactionType === "exchange" ? `Сумма обмена (${selectedAccount?.currency_code ?? "BYN"})` : `Сумма (${selectedAccount?.currency_code ?? "BYN"})`}
                   <input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0,00" required />
                 </label>
+                {transactionType === "exchange" && (
+                  <>
+                    <label className="wide-field">Сумма зачисления ({selectedTargetAccount?.currency_code ?? "валюта счёта"})
+                      <input inputMode="decimal" value={targetAmount} onChange={(event) => setTargetAmount(event.target.value)} placeholder="0,00" required />
+                    </label>
+                    <label className="wide-field">Комиссия ({selectedAccount?.currency_code ?? "BYN"}, если есть)
+                      <input inputMode="decimal" value={feeAmount} onChange={(event) => setFeeAmount(event.target.value)} placeholder="0,00" />
+                    </label>
+                    <label className="wide-field">Категория комиссии
+                      <select value={feeCategoryId} onChange={(event) => setFeeCategoryId(event.target.value)}>
+                        <option value="">Выберите, если есть комиссия</option>
+                        {categories.filter((category) => category.category_type === "expense").map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                      </select>
+                    </label>
+                  </>
+                )}
                 <label className="wide-field">Комментарий
                   <input value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Необязательно" maxLength={240} />
                 </label>
-                {showCategoryForm && transactionType !== "transfer" && (
+                {showCategoryForm && transactionType !== "transfer" && transactionType !== "exchange" && (
                   <div className="nested-form wide-field">
                     <label>Новая категория
                       <input value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder="Название категории" required />
@@ -811,7 +837,11 @@ export default function App() {
                   </div>
                 )}
                 <button className="primary-button wide-field" type="submit" disabled={busy || accounts.length === 0}>Провести операцию</button>
-                <p className="form-hint wide-field">Переводы между своими счетами не учитываются как доход или расход.</p>
+                <p className="form-hint wide-field">
+                  {transactionType === "exchange"
+                    ? "Обмен фиксирует обе суммы и фактический курс. Комиссия списывается отдельно с исходного счёта."
+                    : "Переводы между своими счетами не учитываются как доход или расход."}
+                </p>
               </form>
             </section>
           )}
