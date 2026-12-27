@@ -263,8 +263,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
-async function downloadExport(format: "json" | "csv"): Promise<{ blob: Blob; filename: string }> {
-  const path = format === "json" ? "/export/json" : "/export/transactions.csv";
+async function downloadExport(format: "json" | "csv" | "archive"): Promise<{ blob: Blob; filename: string }> {
+  const path = format === "json"
+    ? "/export/json"
+    : format === "csv"
+      ? "/export/transactions.csv"
+      : "/export/archive.zip";
   const response = await fetch(`${API_BASE}${path}`, { credentials: "include" });
   if (!response.ok) {
     let message = `Ошибка экспорта: ${response.status}`;
@@ -278,7 +282,11 @@ async function downloadExport(format: "json" | "csv"): Promise<{ blob: Blob; fil
   }
   const disposition = response.headers.get("Content-Disposition") ?? "";
   const filename = disposition.match(/filename="([^"]+)"/i)?.[1]
-    ?? (format === "json" ? "fincore-backup.json" : "fincore-transactions.csv");
+    ?? (format === "json"
+      ? "fincore-backup.json"
+      : format === "csv"
+        ? "fincore-transactions.csv"
+        : "fincore-archive.zip");
   return { blob: await response.blob(), filename };
 }
 
