@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { api, type Account, type AuthStatus, type Category, type Currency, type Transaction } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
@@ -174,7 +174,7 @@ export default function App() {
     setPassword("");
   }
 
-  function handlePasswordSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runAction(async () => {
       if (setupMode) await api.setup(password);
@@ -208,7 +208,7 @@ export default function App() {
     });
   }
 
-  function handleCreateAccount(event: React.FormEvent<HTMLFormElement>) {
+  function handleCreateAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runAction(async () => {
       const currency = currencyFor(accountCurrency);
@@ -227,7 +227,7 @@ export default function App() {
     });
   }
 
-  function handleCreateTransaction(event: React.FormEvent<HTMLFormElement>) {
+  function handleCreateTransaction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void runAction(async () => {
       if (!selectedAccount || !selectedCurrency) throw new Error("Выберите счёт.");
@@ -257,19 +257,6 @@ export default function App() {
     });
   }
 
-  function handleCreateCategory(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void runAction(async () => {
-      const category = await api.createCategory({
-        name: categoryName,
-        category_type: newCategoryType,
-      });
-      setCategories((current) => [...current, category]);
-      setCategoryId(category.id);
-      setCategoryName("");
-      setShowCategoryForm(false);
-    });
-  }
 
   function handleAddPasskey() {
     void runAction(async () => {
