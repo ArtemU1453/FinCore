@@ -70,6 +70,61 @@ export type Analytics = {
   income_categories: AnalyticsCategory[];
 };
 
+export type ReceiptItem = {
+  id: string;
+  position: number;
+  name: string;
+  quantity: string | number;
+  unit: string | null;
+  unit_price_minor: number | null;
+  discount_minor: number;
+  total_minor: number | null;
+  category_id: string | null;
+  confidence: string | number | null;
+};
+
+export type Receipt = {
+  id: string;
+  attachment_id: string;
+  original_filename: string;
+  content_type: string;
+  size_bytes: number;
+  merchant_name: string | null;
+  purchased_at: string | null;
+  local_date: string | null;
+  time_zone: string | null;
+  currency_code: string | null;
+  total_minor: number | null;
+  status: "uploaded" | "needs_review" | "confirmed" | "rejected";
+  ocr_status: "not_started" | "pending" | "completed" | "failed" | "unavailable";
+  ocr_provider: string | null;
+  ocr_error: string | null;
+  transaction_id: string | null;
+  created_at: string;
+  items: ReceiptItem[];
+};
+
+export type ReceiptUpdatePayload = {
+  merchant_name?: string | null;
+  purchased_at?: string | null;
+  local_date?: string | null;
+  time_zone?: string | null;
+  currency_code?: string | null;
+  total_minor?: number | null;
+};
+
+export type ReceiptItemPayload = {
+  name: string;
+  quantity?: string | number;
+  unit?: string | null;
+  unit_price_minor?: number | null;
+  discount_minor?: number;
+  total_minor?: number | null;
+  category_id?: string | null;
+};
+
+export type ReceiptItemUpdatePayload = Partial<ReceiptItemPayload>;
+
 export type BudgetLine = {
   category_id: string;
   category_name: string;
@@ -183,13 +238,14 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body !== undefined && !(init.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...init.headers,
-    },
+    headers,
   });
 
   if (!response.ok) {
@@ -249,6 +305,45 @@ export const api = {
     params.set("currency_code", currencyCode);
     return request<Analytics>(`/analytics?${params.toString()}`);
   },
+  receipts: () => request<Receipt[]>("/receipts"),
+  uploadReceipt: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<Receipt>("/receipts/upload", { method: "POST", body: form });
+  },
+  updateReceipt: (receiptId: string, payload: ReceiptUpdatePayload) =>
+    request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  addReceiptItem: (receiptId: string, payload: ReceiptItemPayload) =>
+    request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/items`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateReceiptItem: (
+    receiptId: string,
+    itemId: string,
+    payload: ReceiptItemUpdatePayload,
+  ) =>
+    request<Receipt>(
+      `/receipts/${encodeURIComponent(receiptId)}/items/${encodeURIComponent(itemId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
+  deleteReceiptItem: (receiptId: string, itemId: string) =>
+    request<void>(
+      `/receipts/${encodeURIComponent(receiptId)}/items/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" },
+    ),
+  confirmReceipt: (receiptId: string, accountId: string) =>
+    request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ account_id: accountId }),
+    }),
+  rejectReceipt: (receiptId: string) =>
+    request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/reject`, {
+      method: "POST",
+    }),
   budgets: () => request<Budget[]>("/budgets"),
   createBudget: (payload: BudgetCreatePayload) =>
     request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),
