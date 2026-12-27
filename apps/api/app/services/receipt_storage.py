@@ -46,10 +46,12 @@ def store_receipt_file(data: bytes, content_type: str) -> tuple[str, Path]:
     if extension is None:
         raise ValueError("Unsupported receipt content type.")
     root = receipt_storage_root()
-    root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
     storage_key = f"{uuid4().hex}{extension}"
     destination = root / storage_key
     destination.write_bytes(data)
+    os.chmod(destination, 0o600)
     return storage_key, destination
 
 
