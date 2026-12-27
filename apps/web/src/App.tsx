@@ -701,6 +701,15 @@ export default function App() {
             )}
           </section>
           <section className="surface-card settings-card">
+            <p className="eyebrow">РЕЗЕРВИРОВАНИЕ И ЭКСПОРТ</p>
+            <h3>Скачать мои данные</h3>
+            <p className="muted">JSON содержит счета, категории, движения, операции и курсы. CSV удобен для таблиц и анализа.</p>
+            <div className="export-actions">
+              <a className="secondary-button" href="/api/v1/export/json" download>Экспорт JSON</a>
+              <a className="secondary-button" href="/api/v1/export/transactions.csv" download>Операции CSV</a>
+            </div>
+          </section>
+          <section className="surface-card settings-card">
             <p className="eyebrow">ОСНОВНЫЕ ПАРАМЕТРЫ</p>
             <h3>Валюта отчётности</h3>
             <div className="setting-value"><CurrencyAmount amountMinor={0} currency="BYN" minorUnits={2} /><span>Белорусский рубль</span></div>
