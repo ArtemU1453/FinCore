@@ -3,7 +3,6 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
-
 MAX_RECEIPT_UPLOAD_BYTES = 15 * 1024 * 1024
 
 _CONTENT_TYPES = {
