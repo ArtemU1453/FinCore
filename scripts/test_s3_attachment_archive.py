@@ -90,6 +90,16 @@ class S3AttachmentArchiveTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Unexpected entry"):
                 import_s3_attachments(client, "private-bucket", directory)
 
+    def test_import_rejects_symlinked_receipt_files(self):
+        client = FakeS3()
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as outside:
+            directory = Path(temporary)
+            external_file = Path(outside) / "outside.pdf"
+            external_file.write_bytes(self.data)
+            (directory / self.key).symlink_to(external_file)
+            with self.assertRaisesRegex(RuntimeError, "Unexpected entry"):
+                import_s3_attachments(client, "private-bucket", directory)
+
 
 if __name__ == "__main__":
     unittest.main()
