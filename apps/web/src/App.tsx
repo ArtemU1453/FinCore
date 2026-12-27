@@ -1480,7 +1480,7 @@ export default function App() {
                         <input type="datetime-local" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} disabled={isClosed} required />
                       </label>
                       <label>Валюта
-                        <select value={receiptCurrency} onChange={(event) => setReceiptCurrency(event.target.value)} disabled={isClosed}>
+                        <select value={receiptCurrency} onChange={(event) => { setReceiptCurrency(event.target.value); setReceiptAccountId(""); }} disabled={isClosed}>
                           {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
                         </select>
                       </label>
