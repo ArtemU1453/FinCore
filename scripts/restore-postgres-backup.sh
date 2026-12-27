@@ -27,5 +27,5 @@ age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" "$BACKUP_FILE" > "$temporar
 pg_restore --list "$temporary_dump" >/dev/null
 
 echo "Restoring into database '$PGDATABASE' on '$PGHOST'. Existing objects in the archive may be replaced."
-pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error --dbname="$PGDATABASE" "$temporary_dump"
+pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error --single-transaction --dbname="$PGDATABASE" "$temporary_dump"
 echo "Restore completed."
