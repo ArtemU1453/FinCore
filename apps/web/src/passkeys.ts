@@ -1,9 +1,9 @@
-type RegistrationOptionsResponse = {
+export type RegistrationOptionsResponse = {
   challenge_id: string;
   options: PublicKeyCredentialCreationOptionsJSON;
 };
 
-type AuthenticationOptionsResponse = {
+export type AuthenticationOptionsResponse = {
   challenge_id: string;
   options: PublicKeyCredentialRequestOptionsJSON;
 };
@@ -14,7 +14,7 @@ type PublicKeyCredentialDescriptorJSON = {
   transports?: AuthenticatorTransport[];
 };
 
-type PublicKeyCredentialCreationOptionsJSON = Omit<
+export type PublicKeyCredentialCreationOptionsJSON = Omit<
   PublicKeyCredentialCreationOptions,
   "challenge" | "user" | "excludeCredentials"
 > & {
@@ -23,7 +23,7 @@ type PublicKeyCredentialCreationOptionsJSON = Omit<
   excludeCredentials?: PublicKeyCredentialDescriptorJSON[];
 };
 
-type PublicKeyCredentialRequestOptionsJSON = Omit<
+export type PublicKeyCredentialRequestOptionsJSON = Omit<
   PublicKeyCredentialRequestOptions,
   "challenge" | "allowCredentials"
 > & {
