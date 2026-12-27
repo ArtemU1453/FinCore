@@ -884,6 +884,7 @@ export default function App() {
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
         <button className={view === "analytics" ? "nav-item active" : "nav-item"} onClick={() => setView("analytics")}>Аналитика</button>
+        <button className={view === "receipts" ? "nav-item active" : "nav-item"} onClick={() => setView("receipts")}>Чеки</button>
         <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
 
@@ -1396,6 +1397,180 @@ export default function App() {
           ) : (
             <div className="empty-state"><strong>Нет данных аналитики</strong><p>Подключитесь к сети и обновите отчёт.</p></div>
           )}
+        </>
+      )}
+
+      {view === "receipts" && (
+        <>
+          <div className="page-title-row">
+            <div><p className="eyebrow">ДОКУМЕНТЫ И ПОКУПКИ</p><h2 className="page-title">Чеки</h2></div>
+            <label className={isOnline && !busy ? "primary-button receipt-upload-button" : "primary-button receipt-upload-button disabled"}>
+              + Загрузить чек
+              <input
+                type="file"
+                accept="image/*,application/pdf"
+                capture="environment"
+                onChange={handleReceiptUpload}
+                disabled={!isOnline || busy}
+              />
+            </label>
+          </div>
+          <div className="receipts-layout">
+            <section className="receipt-list">
+              {receipts.length === 0 ? (
+                <div className="empty-state">
+                  <strong>Чеков пока нет</strong>
+                  <p>Загрузите фотографию или PDF. Оригиналы хранятся отдельно от публичных файлов приложения.</p>
+                </div>
+              ) : receipts.map((receipt) => (
+                <button
+                  type="button"
+                  className={selectedReceiptId === receipt.id ? "receipt-list-card selected" : "receipt-list-card"}
+                  key={receipt.id}
+                  onClick={() => handleSelectReceipt(receipt)}
+                >
+                  <span className="receipt-list-top">
+                    <strong>{receipt.merchant_name || receipt.original_filename}</strong>
+                    <span className={`receipt-status receipt-status-${receipt.status}`}>
+                      {receipt.status === "confirmed" ? "Проведён" : receipt.status === "rejected" ? "Отклонён" : receipt.status === "needs_review" ? "Проверка" : "Загружен"}
+                    </span>
+                  </span>
+                  <span>{receipt.local_date ? dateLabel(receipt.local_date) : "Дата не указана"}</span>
+                  <span className="receipt-list-bottom">
+                    <small>{receipt.items.length} поз.</small>
+                    <strong>
+                      {receipt.total_minor !== null && receipt.currency_code
+                        ? <CurrencyAmount amountMinor={receipt.total_minor} currency={receipt.currency_code} minorUnits={currencyFor(receipt.currency_code)?.minor_units ?? 2} />
+                        : "Сумма не указана"}
+                    </strong>
+                  </span>
+                </button>
+              ))}
+            </section>
+
+            <section className="receipt-detail">
+              {(() => {
+                const selectedReceipt = receipts.find((receipt) => receipt.id === selectedReceiptId);
+                if (!selectedReceipt) {
+                  return <div className="empty-state"><strong>Выберите чек</strong><p>Данные и товарные позиции появятся здесь.</p></div>;
+                }
+                const minorUnits = currencyFor(receiptCurrency)?.minor_units ?? 2;
+                const isClosed = selectedReceipt.status === "confirmed" || selectedReceipt.status === "rejected";
+                const itemsTotal = selectedReceipt.items.reduce((sum, item) => sum + (item.total_minor ?? 0), 0);
+                return (
+                  <>
+                    <div className="section-heading receipt-detail-heading">
+                      <div>
+                        <p className="eyebrow">ПРОВЕРКА ДОКУМЕНТА</p>
+                        <h3>{selectedReceipt.merchant_name || selectedReceipt.original_filename}</h3>
+                      </div>
+                      <a className="text-button" href={api.receiptFileUrl(selectedReceipt.id)} target="_blank" rel="noreferrer">Оригинал ↗</a>
+                    </div>
+                    <p className="receipt-ocr-note">
+                      {selectedReceipt.ocr_status === "not_started"
+                        ? "OCR и AI-разбор будут подключены следующим этапом. Сейчас можно вручную внести и проверить позиции."
+                        : `Статус распознавания: ${selectedReceipt.ocr_status}`}
+                    </p>
+
+                    <form className="form-grid receipt-details-form" onSubmit={handleSaveReceiptDetails}>
+                      <label className="wide-field">Магазин
+                        <input value={receiptMerchant} onChange={(event) => setReceiptMerchant(event.target.value)} disabled={isClosed} placeholder="Название магазина" />
+                      </label>
+                      <label>Дата и время
+                        <input type="datetime-local" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} disabled={isClosed} required />
+                      </label>
+                      <label>Валюта
+                        <select value={receiptCurrency} onChange={(event) => setReceiptCurrency(event.target.value)} disabled={isClosed}>
+                          {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
+                        </select>
+                      </label>
+                      <label className="wide-field">Итого по чеку
+                        <input value={receiptTotal} onChange={(event) => setReceiptTotal(event.target.value)} inputMode="decimal" disabled={isClosed} required />
+                      </label>
+                      {!isClosed && <button className="primary-button wide-field" type="submit" disabled={busy || !isOnline}>Сохранить данные чека</button>}
+                    </form>
+
+                    <div className="receipt-items-section">
+                      <div className="section-heading">
+                        <div><p className="eyebrow">ПОЗИЦИИ</p><h3>Товары и категории</h3></div>
+                        <span className="muted">{selectedReceipt.items.length} поз.</span>
+                      </div>
+                      {selectedReceipt.items.length > 0 && selectedReceipt.items.map((item) => (
+                        <ReceiptItemEditor
+                          key={item.id}
+                          item={item}
+                          categories={categories}
+                          currency={receiptCurrency}
+                          minorUnits={minorUnits}
+                          busy={busy || isClosed}
+                          onSave={handleUpdateReceiptItem}
+                          onDelete={handleDeleteReceiptItem}
+                        />
+                      ))}
+                      {!isClosed && (
+                        <form className="receipt-add-item-form" onSubmit={handleAddReceiptItem}>
+                          <strong>Добавить позицию</strong>
+                          <label>Название товара
+                            <input value={receiptItemName} onChange={(event) => setReceiptItemName(event.target.value)} required placeholder="Например, Молоко 1 л" />
+                          </label>
+                          <div className="receipt-item-edit-grid">
+                            <label>Количество
+                              <input value={receiptItemQuantity} onChange={(event) => setReceiptItemQuantity(event.target.value)} inputMode="decimal" required />
+                            </label>
+                            <label>Ед.
+                              <input value={receiptItemUnit} onChange={(event) => setReceiptItemUnit(event.target.value)} placeholder="шт." />
+                            </label>
+                            <label>Цена за ед.
+                              <input value={receiptItemPrice} onChange={(event) => setReceiptItemPrice(event.target.value)} inputMode="decimal" />
+                            </label>
+                            <label>Скидка
+                              <input value={receiptItemDiscount} onChange={(event) => setReceiptItemDiscount(event.target.value)} inputMode="decimal" />
+                            </label>
+                            <label>Итого
+                              <input value={receiptItemTotal} onChange={(event) => setReceiptItemTotal(event.target.value)} inputMode="decimal" required />
+                            </label>
+                            <label>Категория
+                              <select value={receiptItemCategoryId} onChange={(event) => setReceiptItemCategoryId(event.target.value)} required>
+                                <option value="">Выберите</option>
+                                {categories.filter((category) => category.category_type === "expense").map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+                              </select>
+                            </label>
+                          </div>
+                          <button className="primary-button" type="submit" disabled={busy || !isOnline}>Добавить товар</button>
+                        </form>
+                      )}
+                    </div>
+
+                    {!isClosed && (
+                      <div className="receipt-confirm-panel">
+                        <div className="receipt-total-check">
+                          <span>Сумма позиций</span>
+                          <strong><CurrencyAmount amountMinor={itemsTotal} currency={receiptCurrency} minorUnits={minorUnits} /></strong>
+                          <span>Итог чека</span>
+                          <strong>{selectedReceipt.total_minor === null ? "—" : <CurrencyAmount amountMinor={selectedReceipt.total_minor} currency={receiptCurrency} minorUnits={minorUnits} />}</strong>
+                        </div>
+                        {selectedReceipt.total_minor !== itemsTotal && (
+                          <p className="budget-warning">Сумма позиций должна совпадать с итогом чека перед проведением.</p>
+                        )}
+                        <label>Счёт списания
+                          <select value={receiptAccountId} onChange={(event) => setReceiptAccountId(event.target.value)}>
+                            <option value="">Выберите счёт {receiptCurrency}</option>
+                            {accounts.filter((account) => account.currency_code === receiptCurrency).map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+                          </select>
+                        </label>
+                        <div className="receipt-confirm-actions">
+                          <button className="primary-button" type="button" onClick={handleConfirmReceipt} disabled={busy || !isOnline || selectedReceipt.items.length === 0 || selectedReceipt.total_minor !== itemsTotal}>Провести расход</button>
+                          <button className="text-button danger-text" type="button" onClick={handleRejectReceipt} disabled={busy || !isOnline}>Отклонить чек</button>
+                        </div>
+                      </div>
+                    )}
+                    {selectedReceipt.status === "confirmed" && <p className="receipt-closed-note">Чек проведён. Операция: {selectedReceipt.transaction_id}</p>}
+                    {selectedReceipt.status === "rejected" && <p className="receipt-closed-note">Чек отклонён.</p>}
+                  </>
+                );
+              })()}
+            </section>
+          </div>
         </>
       )}
 
