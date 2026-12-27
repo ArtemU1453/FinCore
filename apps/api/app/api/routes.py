@@ -549,6 +549,11 @@ def export_json(db: Session = Depends(get_db)) -> Response:
     currencies = db.scalars(select(Currency).order_by(Currency.code)).all()
     accounts = db.scalars(select(Account).order_by(Account.created_at, Account.id)).all()
     categories = db.scalars(select(Category).order_by(Category.name, Category.id)).all()
+    budgets = db.scalars(
+        select(Budget)
+        .options(selectinload(Budget.limits))
+        .order_by(Budget.created_at, Budget.id)
+    ).all()
     exchange_rates = db.scalars(
         select(ExchangeRate).order_by(ExchangeRate.rate_date, ExchangeRate.id)
     ).all()
@@ -602,6 +607,29 @@ def export_json(db: Session = Depends(get_db)) -> Response:
                 "is_active": item.is_active,
             }
             for item in categories
+        ],
+        "budgets": [
+            {
+                "id": str(item.id),
+                "name": item.name,
+                "period_type": item.period_type,
+                "start_date": item.start_date.isoformat(),
+                "end_date": item.end_date.isoformat(),
+                "currency_code": item.currency_code,
+                "total_limit_minor": item.total_limit_minor,
+                "is_active": item.is_active,
+                "created_at": item.created_at.isoformat(),
+                "version": item.version,
+                "limits": [
+                    {
+                        "category_id": str(limit.category_id),
+                        "category_name": category_names.get(limit.category_id),
+                        "limit_minor": limit.limit_minor,
+                    }
+                    for limit in item.limits
+                ],
+            }
+            for item in budgets
         ],
         "exchange_rates": [
             {
