@@ -1,7 +1,9 @@
+import hashlib
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -16,6 +18,7 @@ from app.api.schemas import (
     TransactionRead,
 )
 from app.domain.ledger import build_transfer_movements
+from app.models.sync import IdempotencyRecord
 from app.models.ledger import (
     Account,
     AccountMovement,
