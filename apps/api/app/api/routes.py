@@ -1,8 +1,11 @@
+import hashlib
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.auth import require_auth
@@ -24,6 +27,7 @@ from app.models.ledger import (
     Currency,
     Transaction,
 )
+from app.models.sync import IdempotencyRecord
 
 router = APIRouter(
     prefix="/api/v1",
@@ -180,8 +184,35 @@ def list_transactions(
 )
 def create_transaction(
     payload: TransactionCreate,
+    idempotency_key: str = Header(
+        alias="Idempotency-Key",
+        min_length=16,
+        max_length=128,
+    ),
     db: Session = Depends(get_db),
 ) -> Transaction:
+    canonical_payload = json.dumps(
+        payload.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    request_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+    existing_record = db.get(IdempotencyRecord, idempotency_key)
+    if existing_record is not None:
+        if existing_record.request_hash != request_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key уже использован для другой операции.",
+            )
+        existing_transaction = db.scalar(
+            select(Transaction)
+            .options(selectinload(Transaction.movements))
+            .where(Transaction.id == existing_record.transaction_id)
+        )
+        if existing_transaction is None:
+            raise HTTPException(status_code=409, detail="Запись идемпотентности повреждена.")
+        return existing_transaction
+
     account = db.get(Account, payload.account_id)
     if account is None or not account.is_active:
         raise HTTPException(status_code=404, detail="Счёт не найден или отключён.")
@@ -268,7 +299,35 @@ def create_transaction(
         transaction.allocations = [allocation]
 
     db.add(transaction)
-    db.commit()
+    db.flush()
+    db.add(
+        IdempotencyRecord(
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+            transaction_id=transaction.id,
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        concurrent_record = db.get(IdempotencyRecord, idempotency_key)
+        if concurrent_record is None:
+            raise
+        if concurrent_record.request_hash != request_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key уже использован для другой операции.",
+            )
+        concurrent_transaction = db.scalar(
+            select(Transaction)
+            .options(selectinload(Transaction.movements))
+            .where(Transaction.id == concurrent_record.transaction_id)
+        )
+        if concurrent_transaction is None:
+            raise HTTPException(status_code=409, detail="Запись идемпотентности повреждена.")
+        return concurrent_transaction
+
     db.refresh(transaction)
     return db.scalar(
         select(Transaction)

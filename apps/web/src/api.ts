@@ -53,6 +53,13 @@ export type Transaction = {
   }>;
 };
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -71,7 +78,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       // Keep the HTTP status message when the response has no JSON body.
     }
-    throw new Error(message);
+    throw new ApiError(message, response.status);
   }
 
   if (response.status === 204) return undefined as T;
@@ -124,9 +131,10 @@ export const api = {
     local_date: string;
     time_zone: string;
     description?: string;
-  }) =>
+  }, idempotencyKey: string) =>
     request<Transaction>("/transactions", {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify(payload),
     }),
   passkeyRegistrationOptions: () =>

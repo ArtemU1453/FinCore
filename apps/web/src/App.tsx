@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, type Account, type AuthStatus, type Category, type Currency, type Transaction } from "./api";
+import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type Transaction } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
+import {
+  clearCache,
+  enqueueTransaction,
+  getCache,
+  listPendingTransactions,
+  markPendingAttempt,
+  removePendingTransaction,
+  setCache,
+  type PendingTransaction,
+} from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
 type View = "overview" | "transactions" | "settings";
@@ -63,6 +73,8 @@ export default function App() {
   const [view, setView] = useState<View>("overview");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [pendingTransactions, setPendingTransactions] = useState<PendingTransaction[]>([]);
 
   const [password, setPassword] = useState("");
   const [setupMode, setSetupMode] = useState(false);
@@ -108,23 +120,72 @@ export default function App() {
     .reduce((sum, account) => sum + account.balance_minor, 0);
 
   async function loadDashboard() {
-    const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys] =
+    try {
+      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys] =
+        await Promise.all([
+          api.accounts(),
+          api.currencies(),
+          api.categories(),
+          api.transactions(),
+          api.passkeys(),
+        ]);
+      setAccounts(nextAccounts);
+      setCurrencies(nextCurrencies);
+      setCategories(nextCategories);
+      setTransactions(nextTransactions);
+      setPasskeys(nextPasskeys);
       await Promise.all([
-        api.accounts(),
-        api.currencies(),
-        api.categories(),
-        api.transactions(),
-        api.passkeys(),
+        setCache("accounts", nextAccounts),
+        setCache("currencies", nextCurrencies),
+        setCache("categories", nextCategories),
+        setCache("transactions", nextTransactions),
       ]);
-    setAccounts(nextAccounts);
-    setCurrencies(nextCurrencies);
-    setCategories(nextCategories);
-    setTransactions(nextTransactions);
-    setPasskeys(nextPasskeys);
-    if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
-    if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
+      if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
+      if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        setAuthenticated(false);
+        await clearCache();
+        throw reason;
+      }
+      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions] =
+        await Promise.all([
+          getCache("accounts"),
+          getCache("currencies"),
+          getCache("categories"),
+          getCache("transactions"),
+        ]);
+      if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
+        throw reason;
+      }
+      setAccounts(cachedAccounts);
+      setCurrencies(cachedCurrencies);
+      setCategories(cachedCategories);
+      setTransactions(cachedTransactions);
+      if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
+      if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
+    }
+    setPendingTransactions(await listPendingTransactions());
   }
 
+  async function syncPendingQueue() {
+    if (!navigator.onLine) return;
+    const pending = await listPendingTransactions();
+    let hasSynced = false;
+    for (const item of pending) {
+      try {
+        await api.createTransaction(item.payload, item.idempotencyKey);
+        await removePendingTransaction(item.idempotencyKey);
+        hasSynced = true;
+      } catch (reason) {
+        const message = reason instanceof Error ? reason.message : "Не удалось синхронизировать операцию.";
+        await markPendingAttempt(item, message);
+        break;
+      }
+    }
+    setPendingTransactions(await listPendingTransactions());
+    if (hasSynced) await loadDashboard();
+  }
   useEffect(() => {
     let active = true;
     async function bootstrap() {
@@ -138,6 +199,7 @@ export default function App() {
           if (!active) return;
           setAuthenticated(true);
           await loadDashboard();
+          await syncPendingQueue();
         } catch {
           if (active) setAuthenticated(false);
         }
@@ -170,6 +232,7 @@ export default function App() {
   async function finishAuthentication() {
     setAuthenticated(true);
     await loadDashboard();
+    await syncPendingQueue();
     setView("overview");
     setPassword("");
   }
@@ -199,7 +262,11 @@ export default function App() {
 
   function handleLogout() {
     void runAction(async () => {
+      if (pendingTransactions.length > 0) {
+        setError("Есть операции, ожидающие синхронизации. Они останутся на этом устройстве, но перед выходом лучше дождаться отправки.");
+      }
       await api.logout();
+      await clearCache();
       setAuthenticated(false);
       setAccounts([]);
       setTransactions([]);
@@ -213,6 +280,7 @@ export default function App() {
     void runAction(async () => {
       const currency = currencyFor(accountCurrency);
       const minorUnits = currency?.minor_units ?? 2;
+      if (!navigator.onLine) throw new Error("Создание счёта требует подключения к серверу.");
       await api.createAccount({
         name: accountName,
         account_type: accountType,
@@ -243,12 +311,35 @@ export default function App() {
         time_zone: timeZone,
         description: description.trim() || undefined,
       };
-      if (transactionType === "transfer") {
-        if (!targetAccountId) throw new Error("Выберите счёт-получатель.");
-        await api.createTransaction({ ...payload, target_account_id: targetAccountId });
-      } else {
-        if (!categoryId) throw new Error("Выберите категорию.");
-        await api.createTransaction({ ...payload, category_id: categoryId });
+      const idempotencyKey = crypto.randomUUID();
+      const transactionPayload = transactionType === "transfer"
+        ? { ...payload, target_account_id: targetAccountId }
+        : { ...payload, category_id: categoryId };
+
+      if (transactionType === "transfer" && !targetAccountId) {
+        throw new Error("Выберите счёт-получатель.");
+      }
+      if (transactionType !== "transfer" && !categoryId) {
+        throw new Error("Выберите категорию.");
+      }
+
+      let queuedLocally = !navigator.onLine;
+      if (!queuedLocally) {
+        try {
+          await api.createTransaction(transactionPayload, idempotencyKey);
+        } catch (reason) {
+          if (reason instanceof ApiError && reason.status < 500) throw reason;
+          queuedLocally = true;
+        }
+      }
+      if (queuedLocally) {
+        await enqueueTransaction({
+          idempotencyKey,
+          payload: transactionPayload,
+          createdAt: Date.now(),
+          attempts: 0,
+        });
+        setPendingTransactions(await listPendingTransactions());
       }
       setAmount("");
       setDescription("");
@@ -267,10 +358,26 @@ export default function App() {
 
   function handleDeletePasskey(credentialId: string) {
     void runAction(async () => {
+      if (!navigator.onLine) throw new Error("Управление Passkey требует подключения к серверу.");
       await api.deletePasskey(credentialId);
       setPasskeys(await api.passkeys());
     });
   }
+
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      void syncPendingQueue();
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [authenticated]);
 
   if (booting) {
     return (
@@ -359,6 +466,18 @@ export default function App() {
         </button>
       </header>
 
+      {!isOnline && (
+        <div className="offline-banner" role="status">
+          Нет соединения. Новые операции сохраняются на устройстве.
+        </div>
+      )}
+      {pendingTransactions.length > 0 && (
+        <div className="sync-banner" role="status">
+          <span>{pendingTransactions.length} операций ожидают синхронизации</span>
+          {isOnline && <button className="text-button" onClick={() => void syncPendingQueue()}>Синхронизировать</button>}
+        </div>
+      )}
+
       <nav className="main-nav" aria-label="Разделы приложения">
         <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
@@ -413,7 +532,8 @@ export default function App() {
                 <label className="wide-field">Начальный остаток
                   <input inputMode="decimal" value={openingBalance} onChange={(event) => setOpeningBalance(event.target.value)} placeholder="0,00" />
                 </label>
-                <button className="primary-button wide-field" type="submit" disabled={busy}>Сохранить счёт</button>
+                <button className="primary-button wide-field" type="submit" disabled={busy || !isOnline}>Сохранить счёт</button>
+              {!isOnline && <p className="form-hint wide-field">Счета пока создаются только при подключении к серверу.</p>}
               </form>
             </section>
           )}
@@ -453,7 +573,8 @@ export default function App() {
               <div><p className="eyebrow">ПОСЛЕДНИЕ ДВИЖЕНИЯ</p><h3>Недавние операции</h3></div>
               <button className="text-button" onClick={() => setView("transactions")}>Все операции</button>
             </div>
-            <TransactionList transactions={transactions.slice(0, 5)} currencies={currencies} accounts={accounts} />
+            {pendingTransactions.length > 0 && <PendingList items={pendingTransactions} />}
+          <TransactionList transactions={transactions.slice(0, 5)} currencies={currencies} accounts={accounts} />
           </section>
         </>
       )}
@@ -528,9 +649,10 @@ export default function App() {
                       <input value={categoryName} onChange={(event) => setCategoryName(event.target.value)} placeholder="Название категории" required />
                     </label>
                     <button className="secondary-button" type="button" onClick={() => setShowCategoryForm(false)}>Отмена</button>
-                    <button className="primary-button" type="button" onClick={() => {
+                    <button className="primary-button" type="button" disabled={!isOnline} onClick={() => {
                       if (!categoryName.trim()) { setError("Введите название категории."); return; }
                       void runAction(async () => {
+                        if (!navigator.onLine) throw new Error("Создание категории требует подключения к серверу.");
                         const category = await api.createCategory({ name: categoryName, category_type: newCategoryType });
                         setCategories((current) => [...current, category]);
                         setCategoryId(category.id);
@@ -545,6 +667,7 @@ export default function App() {
               </form>
             </section>
           )}
+          {pendingTransactions.length > 0 && <PendingList items={pendingTransactions} />}
           <TransactionList transactions={transactions} currencies={currencies} accounts={accounts} />
         </>
       )}
@@ -589,6 +712,29 @@ export default function App() {
 
       <footer className="app-footer">FinCore · личная финансовая система</footer>
     </main>
+  );
+}
+
+function PendingList({ items }: { items: PendingTransaction[] }) {
+  return (
+    <section className="pending-list-section">
+      <div className="section-heading">
+        <div><p className="eyebrow">ЛОКАЛЬНАЯ ОЧЕРЕДЬ</p><h3>Ожидают синхронизации</h3></div>
+        <span className="status-pill">{items.length}</span>
+      </div>
+      <div className="transaction-list">
+        {items.map((item) => (
+          <article className="transaction-row" key={item.idempotencyKey}>
+            <div className="transaction-icon pending-icon">◷</div>
+            <div className="transaction-meta">
+              <strong>{item.payload.description || transactionLabel(item.payload.transaction_type)}</strong>
+              <span>{dateLabel(item.payload.local_date)} · сохранено на устройстве</span>
+            </div>
+            <span className="pending-state">{item.lastError ? "Повтор" : "В очереди"}</span>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 

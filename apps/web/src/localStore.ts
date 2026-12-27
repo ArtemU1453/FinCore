@@ -1,0 +1,140 @@
+import type { Account, Category, Currency, Transaction } from "./api";
+
+export type TransactionPayload = {
+  transaction_type: "income" | "expense" | "transfer";
+  account_id: string;
+  target_account_id?: string;
+  amount_minor: number;
+  currency_code: string;
+  category_id?: string;
+  occurred_at: string;
+  local_date: string;
+  time_zone: string;
+  description?: string;
+};
+
+export type PendingTransaction = {
+  idempotencyKey: string;
+  payload: TransactionPayload;
+  createdAt: number;
+  attempts: number;
+  lastError?: string;
+};
+
+type CacheMap = {
+  accounts: Account[];
+  currencies: Currency[];
+  categories: Category[];
+  transactions: Transaction[];
+};
+
+type CacheRecord = {
+  key: keyof CacheMap;
+  value: CacheMap[keyof CacheMap];
+  updatedAt: number;
+};
+
+const DATABASE_NAME = "fincore-local";
+const DATABASE_VERSION = 1;
+let databasePromise: Promise<IDBDatabase> | null = null;
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (databasePromise) return databasePromise;
+  databasePromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains("cache")) {
+        database.createObjectStore("cache", { keyPath: "key" });
+      }
+      if (!database.objectStoreNames.contains("pendingTransactions")) {
+        database.createObjectStore("pendingTransactions", { keyPath: "idempotencyKey" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Не удалось открыть локальную базу."));
+  });
+  return databasePromise;
+}
+
+function transactionDone(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error("Ошибка локальной базы."));
+    transaction.onabort = () => reject(transaction.error ?? new Error("Операция локальной базы отменена."));
+  });
+}
+
+export async function setCache<K extends keyof CacheMap>(
+  key: K,
+  value: CacheMap[K],
+): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction("cache", "readwrite");
+  transaction.objectStore("cache").put({ key, value, updatedAt: Date.now() } satisfies CacheRecord);
+  await transactionDone(transaction);
+}
+
+export async function getCache<K extends keyof CacheMap>(key: K): Promise<CacheMap[K] | null> {
+  const database = await openDatabase();
+  const transaction = database.transaction("cache", "readonly");
+  const request = transaction.objectStore("cache").get(key);
+  const record = await new Promise<CacheRecord | undefined>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result as CacheRecord | undefined);
+    request.onerror = () => reject(request.error);
+  });
+  await transactionDone(transaction);
+  return record ? (record.value as CacheMap[K]) : null;
+}
+
+export async function enqueueTransaction(item: PendingTransaction): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction("pendingTransactions", "readwrite");
+  transaction.objectStore("pendingTransactions").put(item);
+  await transactionDone(transaction);
+}
+
+export async function listPendingTransactions(): Promise<PendingTransaction[]> {
+  const database = await openDatabase();
+  const transaction = database.transaction("pendingTransactions", "readonly");
+  const request = transaction.objectStore("pendingTransactions").getAll();
+  const records = await new Promise<PendingTransaction[]>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result as PendingTransaction[]);
+    request.onerror = () => reject(request.error);
+  });
+  await transactionDone(transaction);
+  return records.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function removePendingTransaction(idempotencyKey: string): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction("pendingTransactions", "readwrite");
+  transaction.objectStore("pendingTransactions").delete(idempotencyKey);
+  await transactionDone(transaction);
+}
+
+export async function markPendingAttempt(
+  item: PendingTransaction,
+  message: string,
+): Promise<void> {
+  await enqueueTransaction({
+    ...item,
+    attempts: item.attempts + 1,
+    lastError: message,
+  });
+}
+
+export async function clearCache(): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction("cache", "readwrite");
+  transaction.objectStore("cache").clear();
+  await transactionDone(transaction);
+}
+
+export async function clearLocalData(): Promise<void> {
+  const database = await openDatabase();
+  const transaction = database.transaction(["cache", "pendingTransactions"], "readwrite");
+  transaction.objectStore("cache").clear();
+  transaction.objectStore("pendingTransactions").clear();
+  await transactionDone(transaction);
+}

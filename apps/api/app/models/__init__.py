@@ -13,6 +13,7 @@ from app.models.ledger import (
     ExchangeRate,
     Transaction,
 )
+from app.models.sync import IdempotencyRecord
 
 __all__ = [
     "AuthSession",
@@ -26,4 +27,5 @@ __all__ = [
     "Currency",
     "ExchangeRate",
     "Transaction",
+    "IdempotencyRecord",
 ]

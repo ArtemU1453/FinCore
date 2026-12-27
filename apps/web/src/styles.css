@@ -510,3 +510,35 @@ select { appearance: auto; }
   .balance-card { padding: 35px 38px; }
   .dashboard-shell > .section-block:nth-of-type(4) { margin-top: 36px; }
 }
+
+
+.offline-banner, .sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.offline-banner {
+  border: 1px solid #ead8b4;
+  background: #fff8e9;
+  color: #80652d;
+}
+.sync-banner {
+  border: 1px solid #dce8d1;
+  background: #f3f8ed;
+  color: #587449;
+}
+.sync-banner .text-button { flex: 0 0 auto; padding: 0; }
+.pending-list-section { margin: 20px 0 12px; }
+.pending-icon { background: #f8f2e4; color: #9a7a38; }
+.pending-state {
+  flex: 0 0 auto;
+  color: #9a7a38;
+  font-size: 11px;
+  font-weight: 700;
+}
