@@ -175,3 +175,28 @@ class ExchangeRate(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+
+
+class ForeignExchangeDetail(Base):
+    __tablename__ = "foreign_exchange_details"
+    __table_args__ = (
+        CheckConstraint("source_amount_minor > 0", name="ck_fx_source_amount_positive"),
+        CheckConstraint("target_amount_minor > 0", name="ck_fx_target_amount_positive"),
+        CheckConstraint("fee_minor >= 0", name="ck_fx_fee_nonnegative"),
+        CheckConstraint("rate > 0", name="ck_fx_rate_positive"),
+        CheckConstraint("source_currency <> target_currency", name="ck_fx_distinct_currencies"),
+    )
+
+    transaction_id: Mapped[UUID] = mapped_column(
+        ForeignKey("transactions.id", ondelete="RESTRICT"), primary_key=True
+    )
+    source_currency: Mapped[str] = mapped_column(ForeignKey("currencies.code"), nullable=False)
+    target_currency: Mapped[str] = mapped_column(ForeignKey("currencies.code"), nullable=False)
+    source_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    target_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    rate: Mapped[Decimal] = mapped_column(Numeric(24, 12), nullable=False)
+    fee_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    fee_currency: Mapped[str] = mapped_column(ForeignKey("currencies.code"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
