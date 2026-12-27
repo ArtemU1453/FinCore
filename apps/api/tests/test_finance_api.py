@@ -1175,3 +1175,48 @@ def test_receipt_upload_rejects_unsupported_and_oversized_files(
         files={"file": ("large.pdf", b"%PDF-" + b"x" * (15 * 1024 * 1024), "application/pdf")},
     )
     assert oversized.status_code == 413
+
+def test_s3_receipt_storage_round_trip_and_server_side_encryption(monkeypatch) -> None:
+    from io import BytesIO
+
+    from app.services import receipt_storage
+
+    class FakeS3Client:
+        def __init__(self) -> None:
+            self.objects: dict[tuple[str, str], tuple[bytes, str, str]] = {}
+
+        def put_object(self, **kwargs) -> None:
+            self.objects[(kwargs["Bucket"], kwargs["Key"])] = (
+                kwargs["Body"],
+                kwargs["ContentType"],
+                kwargs["ServerSideEncryption"],
+            )
+
+        def get_object(self, **kwargs) -> dict[str, object]:
+            body, _, _ = self.objects[(kwargs["Bucket"], kwargs["Key"])]
+            return {"Body": BytesIO(body)}
+
+        def delete_object(self, **kwargs) -> None:
+            self.objects.pop((kwargs["Bucket"], kwargs["Key"]), None)
+
+    fake = FakeS3Client()
+    monkeypatch.setenv("FINCORE_STORAGE_BACKEND", "s3")
+    monkeypatch.setenv("FINCORE_S3_BUCKET", "fincore-private")
+    monkeypatch.setenv("FINCORE_S3_REGION", "eu-central-1")
+    monkeypatch.setattr(receipt_storage.boto3, "client", lambda *args, **kwargs: fake)
+
+    key = receipt_storage.store_receipt_file(b"%PDF-test", "application/pdf")
+    assert receipt_storage.read_receipt_file(key) == b"%PDF-test"
+    assert fake.objects[("fincore-private", key)][1:] == ("application/pdf", "AES256")
+
+    receipt_storage.delete_receipt_file(key)
+    assert ("fincore-private", key) not in fake.objects
+
+
+def test_s3_storage_requires_bucket(monkeypatch) -> None:
+    from app.services import receipt_storage
+
+    monkeypatch.setenv("FINCORE_STORAGE_BACKEND", "s3")
+    monkeypatch.delenv("FINCORE_S3_BUCKET", raising=False)
+    with pytest.raises(RuntimeError, match="FINCORE_S3_BUCKET"):
+        receipt_storage.read_receipt_file("0" * 32 + ".pdf")
