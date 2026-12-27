@@ -643,9 +643,9 @@ export default function App() {
     });
   }
 
-  function handleArchiveBudget(budgetId: string) {
+  function handleArchiveBudget(budgetId: string, expectedVersion: number) {
     void runAction(async () => {
-      await api.archiveBudget(budgetId);
+      await api.archiveBudget(budgetId, expectedVersion);
       const nextBudgets = await api.budgets();
       setBudgets(nextBudgets);
       await setCache("budgets", nextBudgets);
@@ -1328,7 +1328,7 @@ export default function App() {
                         <p className="eyebrow">{budget.period_type === "monthly" ? "МЕСЯЧНЫЙ БЮДЖЕТ" : "ПРОИЗВОЛЬНЫЙ ПЕРИОД"}</p>
                         <h3>{budget.name}</h3>
                       </div>
-                      <button className="text-button" onClick={() => handleArchiveBudget(budget.id)} disabled={busy}>В архив</button>
+                      <button className="text-button" onClick={() => handleArchiveBudget(budget.id, budget.version)} disabled={busy}>В архив</button>
                     </div>
                     <p className="muted">{dateLabel(budget.start_date)} — {dateLabel(budget.end_date)} · {budget.currency_code}</p>
                     <div className="budget-summary-values">
