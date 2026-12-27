@@ -164,7 +164,7 @@ export default function App() {
   }
 
   async function syncPendingQueue() {
-    if (!navigator.onLine || !authenticated) return;
+    if (!navigator.onLine) return;
     const pending = await listPendingTransactions();
     let hasSynced = false;
     for (const item of pending) {
@@ -320,7 +320,6 @@ export default function App() {
 
       if (navigator.onLine) {
         await api.createTransaction(transactionPayload, idempotencyKey);
-        await loadDashboard();
       } else {
         await enqueueTransaction({
           idempotencyKey,
