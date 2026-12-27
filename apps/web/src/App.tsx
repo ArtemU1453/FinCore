@@ -604,7 +604,7 @@ export default function App() {
     });
   }
 
-  function handleExport(format: "json" | "csv") {
+  function handleExport(format: "json" | "csv" | "archive") {
     void runAction(async () => {
       if (!navigator.onLine) throw new Error("Для экспорта требуется подключение к FinCore.");
       const { blob, filename } = await api.downloadExport(format);
@@ -1657,14 +1657,15 @@ export default function App() {
             <p className="eyebrow">ОСНОВНЫЕ ПАРАМЕТРЫ</p>
             <h3>Валюта отчётности</h3>
             <div className="setting-value"><CurrencyAmount amountMinor={0} currency="BYN" minorUnits={2} /><span>Белорусский рубль</span></div>
-            <p className="muted">После реализации сводных отчётов суммы в других валютах будут пересчитываться в BYN по официальным или ручным историческим курсам.</p>
+            <p className="muted">Все сводные суммы и аналитические отчёты пересчитываются в BYN по историческим официальным или ручным курсам.</p>
           </section>
           <section className="surface-card settings-card">
             <p className="eyebrow">ВАШИ ДАННЫЕ</p>
             <h3>Экспорт и резервная копия</h3>
-            <p className="muted">JSON содержит счета, категории, валюты, курсы и все операции с движениями и распределениями. CSV подходит для просмотра истории операций в таблицах.</p>
+            <p className="muted">JSON содержит финансовые данные, бюджеты и структуру чеков. ZIP дополнительно включает оригиналы загруженных чеков. Автоматические зашифрованные копии PostgreSQL и файлового хранилища создаются отдельным серверным заданием.</p>
             <div className="export-actions">
-              <button className="primary-button" onClick={() => handleExport("json")} disabled={busy || !isOnline}>Скачать полный JSON</button>
+              <button className="primary-button" onClick={() => handleExport("archive")} disabled={busy || !isOnline}>Скачать полный архив ZIP</button>
+              <button className="secondary-button" onClick={() => handleExport("json")} disabled={busy || !isOnline}>Экспорт JSON</button>
               <button className="secondary-button" onClick={() => handleExport("csv")} disabled={busy || !isOnline}>Экспорт операций CSV</button>
             </div>
             {!isOnline && <p className="form-hint">Экспорт доступен после восстановления подключения.</p>}
