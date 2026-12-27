@@ -37,3 +37,39 @@ class AuthSession(Base):
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+
+class PasskeyCredential(Base):
+    __tablename__ = "passkey_credentials"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    credential_id: Mapped[str] = mapped_column(String(1024), nullable=False, unique=True)
+    public_key: Mapped[str] = mapped_column(String, nullable=False)
+    sign_count: Mapped[int] = mapped_column(default=0, nullable=False)
+    transports: Mapped[list[str]] = mapped_column(default=list, nullable=False)
+    device_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    backed_up: Mapped[bool] = mapped_column(default=False, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False, default="Passkey")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WebAuthnChallenge(Base):
+    __tablename__ = "webauthn_challenges"
+    __table_args__ = (
+        Index("ix_webauthn_challenges_expiry", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    challenge: Mapped[str] = mapped_column(String(128), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False)
+    auth_session_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("auth_sessions.id", ondelete="CASCADE")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
