@@ -194,7 +194,10 @@ def test_confirm_creates_one_movement_and_item_level_allocations(tmp_path, monke
     assert account["balance_minor"] == 5_000
 
     transactions = client.get("/api/v1/transactions").json()
-    receipt_transaction = next(\n        item for item in transactions\n        if item["id"] == confirmed.json()["transaction_id"]\n    )
+    receipt_transaction = next(
+        item for item in transactions
+        if item["id"] == confirmed.json()["transaction_id"]
+    )
     assert len(receipt_transaction["movements"]) == 1
     assert receipt_transaction["movements"][0]["amount_minor"] == -5_000
 
