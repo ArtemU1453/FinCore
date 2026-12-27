@@ -2,7 +2,7 @@ import hashlib
 from datetime import datetime, timezone
 from pathlib import PurePath
 from urllib.parse import quote
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
@@ -48,12 +48,15 @@ def _detect_file_type(content: bytes) -> tuple[str, str]:
     )
 
 
-def _receipt_query(db: Session, receipt_id):
-    return db.scalar(
+def _receipt_query(db: Session, receipt_id: UUID, lock: bool = False):
+    statement = (
         select(Receipt)
         .options(selectinload(Receipt.items))
         .where(Receipt.id == receipt_id)
     )
+    if lock:
+        statement = statement.with_for_update()
+    return db.scalar(statement)
 
 
 def _attachment_read(item: Attachment, duplicate_of=None) -> dict[str, object]:
@@ -92,7 +95,7 @@ async def upload_attachment(
         .order_by(Attachment.created_at)
         .limit(1)
     )
-    file_name = PurePath(file.filename or "receipt").name[:255]
+    file_name = PurePath((file.filename or "receipt").replace("\\\\", "/")).name[:255]
     storage_key = duplicate.storage_key if duplicate else f"{uuid4().hex}.{extension}"
 
     if duplicate is None:
@@ -117,7 +120,7 @@ async def upload_attachment(
 
 @router.get("/attachments/{attachment_id}/download")
 def download_attachment(
-    attachment_id,
+    attachment_id: UUID,
     db: Session = Depends(get_db),
 ) -> Response:
     attachment = db.get(Attachment, attachment_id)
@@ -180,7 +183,7 @@ def create_receipt(
 
 
 @router.get("/receipts/{receipt_id}", response_model=ReceiptRead)
-def get_receipt(receipt_id, db: Session = Depends(get_db)) -> Receipt:
+def get_receipt(receipt_id: UUID, db: Session = Depends(get_db)) -> Receipt:
     receipt = _receipt_query(db, receipt_id)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
@@ -193,7 +196,7 @@ def get_receipt(receipt_id, db: Session = Depends(get_db)) -> Receipt:
     status_code=status.HTTP_201_CREATED,
 )
 def add_receipt_item(
-    receipt_id,
+    receipt_id: UUID,
     payload: ReceiptItemCreate,
     db: Session = Depends(get_db),
 ) -> ReceiptItem:
@@ -230,8 +233,8 @@ def add_receipt_item(
     response_model=ReceiptItemRead,
 )
 def update_receipt_item(
-    receipt_id,
-    item_id,
+    receipt_id: UUID,
+    item_id: UUID,
     payload: ReceiptItemUpdate,
     db: Session = Depends(get_db),
 ) -> ReceiptItem:
@@ -253,6 +256,8 @@ def update_receipt_item(
         if category is None or not category.is_active or category.category_type != "expense":
             raise HTTPException(status_code=422, detail="Выберите активную категорию расходов.")
     for key, value in values.items():
+        if key != "category_id" and value is None:
+            raise HTTPException(status_code=422, detail=f"Поле {key} не может быть пустым.")
         setattr(item, key, value)
     if item.review_status == "approved" and item.category_id is None:
         raise HTTPException(status_code=422, detail="Для подтверждённой позиции нужна категория.")
@@ -264,11 +269,11 @@ def update_receipt_item(
 
 @router.post("/receipts/{receipt_id}/confirm", response_model=ReceiptRead)
 def confirm_receipt(
-    receipt_id,
+    receipt_id: UUID,
     payload: ReceiptConfirm,
     db: Session = Depends(get_db),
 ) -> Receipt:
-    receipt = _receipt_query(db, receipt_id)
+    receipt = _receipt_query(db, receipt_id, lock=True)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
     if receipt.status == "posted" and receipt.transaction_id is not None:
@@ -332,7 +337,7 @@ def confirm_receipt(
 
 
 @router.post("/receipts/{receipt_id}/reject", response_model=ReceiptRead)
-def reject_receipt(receipt_id, db: Session = Depends(get_db)) -> Receipt:
+def reject_receipt(receipt_id: UUID, db: Session = Depends(get_db)) -> Receipt:
     receipt = _receipt_query(db, receipt_id)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
