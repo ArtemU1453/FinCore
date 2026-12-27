@@ -3,9 +3,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.api.auth import require_auth
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
+
+from app.api.auth import require_auth
 
 from app.api.deps import get_db
 from app.api.schemas import AccountCreate, AccountRead, TransactionCreate, TransactionRead
