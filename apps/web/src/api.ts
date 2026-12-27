@@ -77,6 +77,34 @@ export type BudgetCreatePayload = {
   limits: Array<{ category_id: string; limit_minor: number }>;
 };
 
+export type AnalyticsPeriod = {
+  period: string;
+  income_minor: number;
+  expense_minor: number;
+  net_minor: number;
+};
+
+export type AnalyticsCategory = {
+  category_id: string;
+  category_name: string;
+  amount_minor: number;
+  share_percent: string;
+};
+
+export type AnalyticsReport = {
+  from_date: string;
+  to_date: string;
+  currency_code: string;
+  income_minor: number;
+  expense_minor: number;
+  net_minor: number;
+  savings_rate_percent: string | null;
+  unconverted_allocations: number;
+  is_complete: boolean;
+  monthly: AnalyticsPeriod[];
+  expense_categories: AnalyticsCategory[];
+  income_categories: AnalyticsCategory[];
+};
 export type ExchangeRate = {
   id: string;
   base_currency: string;
@@ -213,7 +241,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  budgets: () => request<Budget[]>("/budgets"),
+  analytics: (fromDate: string, toDate: string, currencyCode = "BYN") =>\n    request<AnalyticsReport>(`/analytics?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}&currency_code=${encodeURIComponent(currencyCode)}`),\n  budgets: () => request<Budget[]>("/budgets"),
   createBudget: (payload: BudgetCreatePayload) =>
     request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),
   archiveBudget: (budgetId: string) =>
