@@ -105,7 +105,9 @@ class Transaction(Base):
     exchange_source_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
     exchange_target_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
     exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(24, 12))
-    exchange_fee_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    exchange_fee_minor: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default="0"
+    )
     exchange_fee_currency_code: Mapped[str | None] = mapped_column(ForeignKey("currencies.code"))
 
     movements: Mapped[list["AccountMovement"]] = relationship(back_populates="transaction")
