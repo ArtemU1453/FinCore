@@ -22,6 +22,7 @@ from app.api.schemas import (
     ExchangeRateOverrideCreate,
     ExchangeRateRead,
     ExchangeRateSyncResult,
+    ForeignExchangeCreate,
     TransactionCreate,
     TransactionRead,
 )
@@ -33,6 +34,7 @@ from app.models.ledger import (
     CategoryAllocation,
     Currency,
     ExchangeRate,
+    ForeignExchangeDetail,
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
@@ -543,6 +545,107 @@ def export_transactions_csv(db: Session = Depends(get_db)) -> Response:
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+
+@router.post(
+    "/transactions/exchange",
+    response_model=TransactionRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_foreign_exchange(
+    payload: ForeignExchangeCreate,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=16, max_length=128),
+    db: Session = Depends(get_db),
+) -> Transaction:
+    canonical_payload = json.dumps(
+        payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    )
+    request_hash = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
+    existing_record = db.get(IdempotencyRecord, idempotency_key)
+    if existing_record is not None:
+        if existing_record.request_hash != request_hash:
+            raise HTTPException(status_code=409, detail="Idempotency-Key уже использован для другой операции.")
+        existing = db.scalar(
+            select(Transaction).options(selectinload(Transaction.movements))
+            .where(Transaction.id == existing_record.transaction_id)
+        )
+        if existing is None:
+            raise HTTPException(status_code=409, detail="Запись идемпотентности повреждена.")
+        return existing
+
+    source = db.get(Account, payload.account_id)
+    target = db.get(Account, payload.target_account_id)
+    if source is None or not source.is_active or target is None or not target.is_active:
+        raise HTTPException(status_code=404, detail="Один из счетов не найден или отключён.")
+    if source.id == target.id:
+        raise HTTPException(status_code=422, detail="Обмен между одним и тем же счётом невозможен.")
+    if source.currency_code == target.currency_code:
+        raise HTTPException(status_code=422, detail="Для счетов в одной валюте используйте обычный перевод.")
+    source_currency = db.get(Currency, source.currency_code)
+    target_currency = db.get(Currency, target.currency_code)
+    if source_currency is None or target_currency is None:
+        raise HTTPException(status_code=422, detail="Валюта одного из счетов не поддерживается.")
+
+    source_total_minor = payload.source_amount_minor + payload.fee_minor
+    if source_total_minor > 9_223_372_036_854_775_807:
+        raise HTTPException(status_code=422, detail="Сумма обмена превышает допустимый диапазон.")
+    source_major = Decimal(payload.source_amount_minor) / (Decimal(10) ** source_currency.minor_units)
+    target_major = Decimal(payload.target_amount_minor) / (Decimal(10) ** target_currency.minor_units)
+    effective_rate = (target_major / source_major).quantize(Decimal("0.000000000001"), rounding=ROUND_HALF_UP)
+
+    transaction = Transaction(
+        transaction_type="fx_exchange",
+        status="posted",
+        occurred_at=payload.occurred_at,
+        local_date=payload.local_date,
+        time_zone=payload.time_zone,
+        description=payload.description or f"Обмен {source.currency_code} → {target.currency_code}",
+        source="manual",
+        posted_at=datetime.now(timezone.utc),
+    )
+    transaction.movements = [
+        AccountMovement(account_id=source.id, amount_minor=-source_total_minor, currency_code=source.currency_code),
+        AccountMovement(account_id=target.id, amount_minor=payload.target_amount_minor, currency_code=target.currency_code),
+    ]
+    db.add(transaction)
+    db.flush()
+    db.add(ForeignExchangeDetail(
+        transaction_id=transaction.id,
+        source_currency=source.currency_code,
+        target_currency=target.currency_code,
+        source_amount_minor=payload.source_amount_minor,
+        target_amount_minor=payload.target_amount_minor,
+        rate=effective_rate,
+        fee_minor=payload.fee_minor,
+        fee_currency=source.currency_code,
+    ))
+    db.add(IdempotencyRecord(
+        idempotency_key=idempotency_key,
+        request_hash=request_hash,
+        transaction_id=transaction.id,
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        concurrent = db.get(IdempotencyRecord, idempotency_key)
+        if concurrent is None:
+            raise
+        if concurrent.request_hash != request_hash:
+            raise HTTPException(status_code=409, detail="Idempotency-Key уже использован для другой операции.")
+        existing = db.scalar(
+            select(Transaction).options(selectinload(Transaction.movements))
+            .where(Transaction.id == concurrent.transaction_id)
+        )
+        if existing is None:
+            raise HTTPException(status_code=409, detail="Запись идемпотентности повреждена.")
+        return existing
+
+    return db.scalar(
+        select(Transaction).options(selectinload(Transaction.movements))
+        .where(Transaction.id == transaction.id)
     )
 
 
