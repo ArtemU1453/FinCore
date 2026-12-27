@@ -869,3 +869,73 @@ select { appearance: auto; }
   .analytics-category-row { grid-template-columns: minmax(0, 1fr) auto; }
   .analytics-category-track { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* FinCore dark visual system */
+:root {
+  color-scheme: dark;
+  background: #090d0b;
+  --ink: #edf4ee;
+  --muted: #9aa79d;
+  --line: #27332c;
+  --surface: #121a15;
+  --surface-soft: #18221b;
+  --accent: #a7ef79;
+  --accent-ink: #10200f;
+  --danger: #ff827b;
+}
+html, body, #root { min-height: 100%; background: #090d0b; color: var(--ink); }
+body { background: radial-gradient(ellipse at 50% -18%, #1b3024 0%, #0c120e 44%, #090d0b 78%); }
+.app-shell { color: var(--ink); }
+.brand-mark { display: block; width: 43px; height: 43px; object-fit: cover; border: 1px solid #33483a; border-radius: 15px; background: #101914; }
+.eyebrow { color: #8eaa96; }
+.auth-card, .surface-card, .form-card, .settings-card, .account-list, .transaction-list, .passkey-list {
+  border-color: var(--line); background: var(--surface); box-shadow: 0 16px 42px #00000030;
+}
+label { color: #c3d0c6; }
+input, select, textarea { border-color: #34443a; background: #0d1510; color: var(--ink); color-scheme: dark; }
+input::placeholder { color: #6f7f73; }
+.primary-button { background: #a7ef79; color: #10200f; box-shadow: 0 6px 20px #7fce5430; }
+.primary-button:hover { background: #baf58f; }
+.secondary-button, .icon-button, .small-add-button { border: 1px solid #34443a; background: #18221b; color: #dce9df; }
+.secondary-button:hover, .glass-button:hover, .icon-button:hover { background: #223128; }
+.glass-button { border-color: #60746680; background: #ffffff12; color: #f1f7f2; }
+.main-nav { border-color: #2b3a30; background: #111a14; }
+.nav-item { color: #94a397; }
+.nav-item.active { background: #26382b; color: #f0f8f1; box-shadow: inset 0 0 0 1px #405d45; }
+.balance-card { background: linear-gradient(135deg, #1d3828, #102018 75%); border: 1px solid #31533a; }
+.account-row + .account-row, .transaction-row + .transaction-row, .passkey-row + .passkey-row { border-color: #26332a; }
+.account-icon, .transaction-icon { background: #223128; color: #b9d8bd; }
+.income-icon { background: #1d3828; color: #a7ef79; }
+.expense-icon { background: #382522; color: #ff9a8e; }
+.transfer-icon { background: #242d3b; color: #a9c2ed; }
+.transaction-amount.positive, .analytics-income { color: #a7ef79; }
+.transaction-amount.negative, .analytics-expense { color: #ff9389; }
+.empty-state { border-color: #34443a; background: #101812; }
+.empty-state strong { color: #e4eee6; }
+.empty-state p, .form-hint, .muted, .security-note { color: #9aa79d; }
+.nested-form { background: var(--surface-soft); }
+.status-pill { background: #203328; color: #b9e99e; }
+.notice, .offline-banner { border-color: #5c4b2b; background: #2a2113; color: #f0d39a; }
+.inline-error { border-color: #613633; background: #2b1716; color: #ffaaa3; }
+.sync-banner { border-color: #31513a; background: #17271c; color: #b8e4a5; }
+.pending-icon { background: #382d18; color: #e9c779; }
+.rate-row, .budget-category-line, .analytics-month-row, .analytics-category-row { border-color: #2a382e; }
+.budget-progress { background: #29382e; }
+.budget-progress span { background: linear-gradient(90deg, #78c85c, #b2f27e); }
+.budget-warning, .analytics-warning, .account-rate-missing { color: #e9c779; }
+.success-note { color: #a7ef79; }
+.text-button { color: #b3e89b; }
+.text-button:hover { color: #d2ffb6; }
+.danger-text, .budget-over-limit { color: #ff9389; }
+.analytics-summary-card > span, .analytics-month-values, .analytics-category-heading span { color: var(--muted); }
+.analytics-bar-track, .analytics-category-track { background: #29382e; }
+.analytics-bar-income, .analytics-category-track.income-track span { background: linear-gradient(90deg, #5cae49, #b5f58a); }
+.analytics-bar-expense, .analytics-category-track:not(.income-track) span { background: linear-gradient(90deg, #b75b50, #ff9d8e); }
+.analytics-section { border: 1px solid var(--line); }
+@media (max-width: 560px) {
+  .main-nav { width: 100%; overflow-x: auto; }
+  .nav-item { flex: 0 0 auto; padding: 0 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

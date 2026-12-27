@@ -618,7 +618,7 @@ export default function App() {
   if (booting) {
     return (
       <main className="app-shell centered-state">
-        <div className="brand-mark">F</div>
+        <img className="brand-mark" src="/fincore-icon.svg" alt="" />
         <p>Подключаем FinCore…</p>
       </main>
     );
