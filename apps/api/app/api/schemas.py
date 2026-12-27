@@ -1,3 +1,4 @@
+import calendar
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
@@ -209,3 +210,82 @@ class ExchangeRateSyncResult(BaseModel):
     updated: int
     skipped: int
     latest_rate_date: date | None
+
+
+class BudgetLimitCreate(BaseModel):
+    category_id: UUID
+    limit_minor: int = Field(gt=0)
+
+
+class BudgetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    period_type: Literal["monthly", "custom"]
+    start_date: date
+    end_date: date
+    currency_code: str = Field(min_length=3, max_length=3)
+    total_limit_minor: int | None = Field(default=None, gt=0)
+    limits: list[BudgetLimitCreate] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_budget_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("name must contain non-whitespace characters")
+        return normalized
+
+    @field_validator("currency_code")
+    @classmethod
+    def normalize_budget_currency(cls, value: str) -> str:
+        return value.upper()
+
+    @model_validator(mode="after")
+    def validate_budget_period_and_limits(self) -> "BudgetCreate":
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        if self.period_type == "monthly":
+            last_day = calendar.monthrange(self.start_date.year, self.start_date.month)[1]
+            if (
+                self.start_date.day != 1
+                or self.end_date.year != self.start_date.year
+                or self.end_date.month != self.start_date.month
+                or self.end_date.day != last_day
+            ):
+                raise ValueError("monthly budget must cover one complete calendar month")
+        category_ids = [item.category_id for item in self.limits]
+        if len(category_ids) != len(set(category_ids)):
+            raise ValueError("budget category limits must be unique")
+        if self.total_limit_minor is None and not self.limits:
+            raise ValueError("provide a total limit or at least one category limit")
+        if (
+            self.total_limit_minor is not None
+            and sum(item.limit_minor for item in self.limits) > self.total_limit_minor
+        ):
+            raise ValueError("sum of category limits cannot exceed the total budget limit")
+        return self
+
+
+class BudgetLineRead(BaseModel):
+    category_id: UUID
+    category_name: str
+    limit_minor: int
+    spent_minor: int
+    remaining_minor: int
+    usage_percent: str
+
+
+class BudgetRead(BaseModel):
+    id: UUID
+    name: str
+    period_type: str
+    start_date: date
+    end_date: date
+    currency_code: str
+    total_limit_minor: int | None
+    total_spent_minor: int
+    total_remaining_minor: int | None
+    usage_percent: str | None
+    unconverted_allocations: int
+    is_complete: bool
+    is_active: bool
+    limits: list[BudgetLineRead]
