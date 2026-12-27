@@ -379,7 +379,9 @@ export default function App() {
     setReceiptDate(
       receipt.purchased_at
         ? toLocalDateTimeInput(receipt.purchased_at)
-        : toLocalDateTimeInput(new Date().toISOString()),
+        : receipt.local_date
+          ? ""
+          : toLocalDateTimeInput(new Date().toISOString()),
     );
     const currencyCode = receipt.currency_code ?? "BYN";
     setReceiptCurrency(currencyCode);
@@ -1902,6 +1904,11 @@ function ReceiptItemEditor({
         <div className="receipt-item-main">
           <strong>{item.name}</strong>
           <span>{item.quantity} {item.unit ?? ""} · {categoryName}</span>
+          {item.confidence !== null && item.confidence !== undefined && (
+            <span className={Number(item.confidence) < 0.75 ? "receipt-confidence-low" : "receipt-confidence"}>
+              Уверенность AI: {Math.round(Number(item.confidence) * 100)}%
+            </span>
+          )}
         </div>
         <strong className="receipt-item-total">
           {item.total_minor === null ? "—" : <CurrencyAmount amountMinor={item.total_minor} currency={currency} minorUnits={minorUnits} />}
