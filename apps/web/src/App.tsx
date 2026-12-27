@@ -125,6 +125,7 @@ export default function App() {
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [reviewedReceiptId, setReviewedReceiptId] = useState<string | null>(null);
   const [receiptMerchant, setReceiptMerchant] = useState("");
   const [receiptDate, setReceiptDate] = useState(() => toLocalDateTimeInput(new Date().toISOString()));
   const [receiptCurrency, setReceiptCurrency] = useState("BYN");
@@ -373,11 +374,14 @@ export default function App() {
 
   function handleSelectReceipt(receipt: Receipt) {
     setSelectedReceiptId(receipt.id);
+    setReviewedReceiptId(null);
     setReceiptMerchant(receipt.merchant_name ?? "");
     setReceiptDate(
       receipt.purchased_at
         ? toLocalDateTimeInput(receipt.purchased_at)
-        : toLocalDateTimeInput(new Date().toISOString()),
+        : receipt.local_date
+          ? ""
+          : toLocalDateTimeInput(new Date().toISOString()),
     );
     const currencyCode = receipt.currency_code ?? "BYN";
     setReceiptCurrency(currencyCode);
@@ -416,6 +420,14 @@ export default function App() {
     });
   }
 
+  function handleAnalyzeReceipt(receiptId: string, force = false) {
+    void runAction(async () => {
+      const analyzed = await api.analyzeReceipt(receiptId, force);
+      await refreshReceiptList();
+      handleSelectReceipt(analyzed);
+    });
+  }
+
   function handleSaveReceiptDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedReceiptId) return;
@@ -436,6 +448,7 @@ export default function App() {
         total_minor: parseAmount(receiptTotal, currency.minor_units),
       };
       await api.updateReceipt(selectedReceiptId, payload);
+      setReviewedReceiptId(null);
       await refreshReceiptList();
     });
   }
@@ -459,6 +472,7 @@ export default function App() {
         category_id: receiptItemCategoryId,
       };
       await api.addReceiptItem(selectedReceiptId, payload);
+      setReviewedReceiptId(null);
       await refreshReceiptList();
       setReceiptItemName("");
       setReceiptItemQuantity("1");
@@ -476,6 +490,7 @@ export default function App() {
     if (!selectedReceiptId) return;
     void runAction(async () => {
       await api.updateReceiptItem(selectedReceiptId, itemId, payload);
+      setReviewedReceiptId(null);
       await refreshReceiptList();
     });
   }
@@ -484,6 +499,7 @@ export default function App() {
     if (!selectedReceiptId) return;
     void runAction(async () => {
       await api.deleteReceiptItem(selectedReceiptId, itemId);
+      setReviewedReceiptId(null);
       await refreshReceiptList();
     });
   }
@@ -491,6 +507,9 @@ export default function App() {
   function handleConfirmReceipt() {
     if (!selectedReceiptId) return;
     void runAction(async () => {
+      if (reviewedReceiptId !== selectedReceiptId) {
+        throw new Error("Сначала подтвердите, что проверили все данные и товарные позиции чека.");
+      }
       if (!receiptAccountId) throw new Error("Выберите счёт для списания.");
       await api.confirmReceipt(selectedReceiptId, receiptAccountId);
       await loadDashboard();
@@ -1466,26 +1485,42 @@ export default function App() {
                       </div>
                       <a className="text-button" href={api.receiptFileUrl(selectedReceipt.id)} target="_blank" rel="noreferrer">Оригинал ↗</a>
                     </div>
-                    <p className="receipt-ocr-note">
-                      {selectedReceipt.ocr_status === "not_started"
-                        ? "OCR и AI-разбор будут подключены следующим этапом. Сейчас можно вручную внести и проверить позиции."
-                        : `Статус распознавания: ${selectedReceipt.ocr_status}`}
-                    </p>
+                    <div className="receipt-ocr-note">
+                      <p>
+                        {selectedReceipt.ocr_status === "not_started"
+                          ? "Чек загружен. Можно автоматически распознать его и затем проверить результат."
+                          : `Статус распознавания: ${selectedReceipt.ocr_status}`}
+                      </p>
+                      {!isClosed && (
+                        <button
+                          className="text-button"
+                          type="button"
+                          onClick={() => handleAnalyzeReceipt(selectedReceipt.id, selectedReceipt.ocr_status === "completed")}
+                          disabled={busy || !isOnline || selectedReceipt.ocr_status === "pending"}
+                        >
+                          {selectedReceipt.ocr_status === "completed" ? "Повторить распознавание" : "Распознать чек автоматически"}
+                        </button>
+                      )}
+                      {selectedReceipt.ocr_error && <p className="budget-warning">{selectedReceipt.ocr_error}</p>}
+                      {(selectedReceipt.recognition_data?.warnings ?? []).map((warning, index) => (
+                        <p className="budget-warning" key={`${selectedReceipt.id}-warning-${index}`}>{warning}</p>
+                      ))}
+                    </div>
 
                     <form className="form-grid receipt-details-form" onSubmit={handleSaveReceiptDetails}>
                       <label className="wide-field">Магазин
-                        <input value={receiptMerchant} onChange={(event) => setReceiptMerchant(event.target.value)} disabled={isClosed} placeholder="Название магазина" />
+                        <input value={receiptMerchant} onChange={(event) => { setReviewedReceiptId(null); setReceiptMerchant(event.target.value); }} disabled={isClosed} placeholder="Название магазина" />
                       </label>
                       <label>Дата и время
-                        <input type="datetime-local" value={receiptDate} onChange={(event) => setReceiptDate(event.target.value)} disabled={isClosed} required />
+                        <input type="datetime-local" value={receiptDate} onChange={(event) => { setReviewedReceiptId(null); setReceiptDate(event.target.value); }} disabled={isClosed} required />
                       </label>
                       <label>Валюта
-                        <select value={receiptCurrency} onChange={(event) => { setReceiptCurrency(event.target.value); setReceiptAccountId(""); }} disabled={isClosed}>
+                        <select value={receiptCurrency} onChange={(event) => { setReviewedReceiptId(null); setReceiptCurrency(event.target.value); setReceiptAccountId(""); }} disabled={isClosed}>
                           {currencies.map((currency) => <option key={currency.code} value={currency.code}>{currency.code}</option>)}
                         </select>
                       </label>
                       <label className="wide-field">Итого по чеку
-                        <input value={receiptTotal} onChange={(event) => setReceiptTotal(event.target.value)} inputMode="decimal" disabled={isClosed} required />
+                        <input value={receiptTotal} onChange={(event) => { setReviewedReceiptId(null); setReceiptTotal(event.target.value); }} inputMode="decimal" disabled={isClosed} required />
                       </label>
                       {!isClosed && <button className="primary-button wide-field" type="submit" disabled={busy || !isOnline}>Сохранить данные чека</button>}
                     </form>
@@ -1511,26 +1546,26 @@ export default function App() {
                         <form className="receipt-add-item-form" onSubmit={handleAddReceiptItem}>
                           <strong>Добавить позицию</strong>
                           <label>Название товара
-                            <input value={receiptItemName} onChange={(event) => setReceiptItemName(event.target.value)} required placeholder="Например, Молоко 1 л" />
+                            <input value={receiptItemName} onChange={(event) => { setReviewedReceiptId(null); setReceiptItemName(event.target.value); }} required placeholder="Например, Молоко 1 л" />
                           </label>
                           <div className="receipt-item-edit-grid">
                             <label>Количество
-                              <input value={receiptItemQuantity} onChange={(event) => setReceiptItemQuantity(event.target.value)} inputMode="decimal" required />
+                              <input value={receiptItemQuantity} onChange={(event) => { setReviewedReceiptId(null); setReceiptItemQuantity(event.target.value); }} inputMode="decimal" required />
                             </label>
                             <label>Ед.
-                              <input value={receiptItemUnit} onChange={(event) => setReceiptItemUnit(event.target.value)} placeholder="шт." />
+                              <input value={receiptItemUnit} onChange={(event) => { setReviewedReceiptId(null); setReceiptItemUnit(event.target.value); }} placeholder="шт." />
                             </label>
                             <label>Цена за ед.
-                              <input value={receiptItemPrice} onChange={(event) => setReceiptItemPrice(event.target.value)} inputMode="decimal" />
+                              <input value={receiptItemPrice} onChange={(event) => { setReviewedReceiptId(null); setReceiptItemPrice(event.target.value); }} inputMode="decimal" />
                             </label>
                             <label>Скидка
-                              <input value={receiptItemDiscount} onChange={(event) => setReceiptItemDiscount(event.target.value)} inputMode="decimal" />
+                              <input value={receiptItemDiscount} onChange={(event) => { setReviewedReceiptId(null); setReceiptItemDiscount(event.target.value); }} inputMode="decimal" />
                             </label>
                             <label>Итого
-                              <input value={receiptItemTotal} onChange={(event) => setReceiptItemTotal(event.target.value)} inputMode="decimal" required />
+                              <input value={receiptItemTotal} onChange={(event) => { setReviewedReceiptId(null); setReceiptItemTotal(event.target.value); }} inputMode="decimal" required />
                             </label>
                             <label>Категория
-                              <select value={receiptItemCategoryId} onChange={(event) => setReceiptItemCategoryId(event.target.value)} required>
+                              <select value={receiptItemCategoryId} onChange={(event) => { setReviewedReceiptId(null); setReceiptItemCategoryId(event.target.value); }} required>
                                 <option value="">Выберите</option>
                                 {categories.filter((category) => category.category_type === "expense").map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
                               </select>
@@ -1552,6 +1587,14 @@ export default function App() {
                         {selectedReceipt.total_minor !== itemsTotal && (
                           <p className="budget-warning">Сумма позиций должна совпадать с итогом чека перед проведением.</p>
                         )}
+                        <label className="receipt-review-confirm">
+                          <input
+                            type="checkbox"
+                            checked={reviewedReceiptId === selectedReceipt.id}
+                            onChange={(event) => setReviewedReceiptId(event.target.checked ? selectedReceipt.id : null)}
+                          />
+                          Я проверил магазин, дату, валюту, итог и каждую товарную позицию с её категорией.
+                        </label>
                         <label>Счёт списания
                           <select value={receiptAccountId} onChange={(event) => setReceiptAccountId(event.target.value)}>
                             <option value="">Выберите счёт {receiptCurrency}</option>
@@ -1559,7 +1602,7 @@ export default function App() {
                           </select>
                         </label>
                         <div className="receipt-confirm-actions">
-                          <button className="primary-button" type="button" onClick={handleConfirmReceipt} disabled={busy || !isOnline || selectedReceipt.items.length === 0 || selectedReceipt.total_minor !== itemsTotal}>Провести расход</button>
+                          <button className="primary-button" type="button" onClick={handleConfirmReceipt} disabled={busy || !isOnline || reviewedReceiptId !== selectedReceipt.id || selectedReceipt.items.length === 0 || selectedReceipt.total_minor !== itemsTotal}>Провести расход</button>
                           <button className="text-button danger-text" type="button" onClick={handleRejectReceipt} disabled={busy || !isOnline}>Отклонить чек</button>
                         </div>
                       </div>
@@ -1861,6 +1904,11 @@ function ReceiptItemEditor({
         <div className="receipt-item-main">
           <strong>{item.name}</strong>
           <span>{item.quantity} {item.unit ?? ""} · {categoryName}</span>
+          {item.confidence !== null && item.confidence !== undefined && (
+            <span className={Number(item.confidence) < 0.75 ? "receipt-confidence-low" : "receipt-confidence"}>
+              Уверенность AI: {Math.round(Number(item.confidence) * 100)}%
+            </span>
+          )}
         </div>
         <strong className="receipt-item-total">
           {item.total_minor === null ? "—" : <CurrencyAmount amountMinor={item.total_minor} currency={currency} minorUnits={minorUnits} />}

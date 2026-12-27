@@ -99,6 +99,13 @@ export type Receipt = {
   ocr_status: "not_started" | "pending" | "completed" | "failed" | "unavailable";
   ocr_provider: string | null;
   ocr_error: string | null;
+  ai_model?: string | null;
+  analyzed_at?: string | null;
+  recognition_data?: {
+    warnings?: string[];
+    totals_match?: boolean;
+    review_required?: boolean;
+  } | null;
   transaction_id: string | null;
   created_at: string;
   items: ReceiptItem[];
@@ -314,6 +321,11 @@ export const api = {
     return request<Analytics>(`/analytics?${params.toString()}`);
   },
   receipts: () => request<Receipt[]>("/receipts"),
+  analyzeReceipt: (receiptId: string, force = false) =>
+    request<Receipt>(
+      `/receipts/${encodeURIComponent(receiptId)}/analyze${force ? "?force=true" : ""}`,
+      { method: "POST" },
+    ),
   receiptFileUrl: (receiptId: string) =>
     `${API_BASE}/receipts/${encodeURIComponent(receiptId)}/file`,
   uploadReceipt: (file: File) => {
@@ -348,7 +360,7 @@ export const api = {
   confirmReceipt: (receiptId: string, accountId: string) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/confirm`, {
       method: "POST",
-      body: JSON.stringify({ account_id: accountId }),
+      body: JSON.stringify({ account_id: accountId, reviewed: true }),
     }),
   rejectReceipt: (receiptId: string) =>
     request<Receipt>(`/receipts/${encodeURIComponent(receiptId)}/reject`, {
