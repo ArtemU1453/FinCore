@@ -62,7 +62,12 @@ def upgrade() -> None:
         sa.Column("time_zone", sa.String(length=64), nullable=False),
         sa.Column("description", sa.String(length=240)),
         sa.Column("source", sa.String(length=16), nullable=False, server_default="manual"),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
         sa.Column("posted_at", sa.DateTime(timezone=True)),
         sa.Column("version", sa.BigInteger(), nullable=False, server_default="1"),
         sa.CheckConstraint(
@@ -95,8 +100,18 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("amount_minor", sa.BigInteger(), nullable=False),
-        sa.Column("currency_code", sa.String(length=3), sa.ForeignKey("currencies.code"), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
+        sa.Column(
+            "currency_code",
+            sa.String(length=3),
+            sa.ForeignKey("currencies.code"),
+            nullable=False,
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
         sa.CheckConstraint("amount_minor <> 0", name="ck_movement_nonzero"),
     )
     op.create_index(
@@ -117,7 +132,12 @@ def upgrade() -> None:
     op.create_table(
         "category_allocations",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("transaction_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("transactions.id", ondelete="RESTRICT"), nullable=False),
+        sa.Column(
+            "transaction_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("transactions.id", ondelete="RESTRICT"),
+            nullable=False,
+        ),
         sa.Column(
             "category_id",
             postgresql.UUID(as_uuid=True),
@@ -126,7 +146,12 @@ def upgrade() -> None:
         ),
         sa.Column("direction", sa.String(length=8), nullable=False),
         sa.Column("amount_minor", sa.BigInteger(), nullable=False),
-        sa.Column("currency_code", sa.String(length=3), sa.ForeignKey("currencies.code"), nullable=False),
+        sa.Column(
+            "currency_code",
+            sa.String(length=3),
+            sa.ForeignKey("currencies.code"),
+            nullable=False,
+        ),
         sa.CheckConstraint("direction IN ('income', 'expense')", name="ck_allocation_direction"),
         sa.CheckConstraint("amount_minor <> 0", name="ck_allocation_nonzero"),
     )
