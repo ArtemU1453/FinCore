@@ -23,6 +23,22 @@ jobs:
 
   api:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql+psycopg://fincore:fincore_test@localhost:5432/fincore
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: fincore
+          POSTGRES_USER: fincore
+          POSTGRES_PASSWORD: fincore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fincore -d fincore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: apps/api
@@ -34,6 +50,8 @@ jobs:
           cache: pip
           cache-dependency-path: apps/api/pyproject.toml
       - run: python -m pip install -e ".[dev]"
+      - name: Apply database migrations from empty PostgreSQL
+        run: alembic upgrade head
       - run: ruff check .
       - run: pytest
 
