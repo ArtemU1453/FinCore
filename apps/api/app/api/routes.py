@@ -1611,7 +1611,9 @@ def analyze_uploaded_receipt(
         try:
             receipt_zone = ZoneInfo(timezone_name)
         except (ValueError, KeyError) as exc:
-            raise ReceiptAIError("FINCORE_DEFAULT_TIME_ZONE содержит неверный часовой пояс.") from exc
+            raise ReceiptAIError(
+                "FINCORE_DEFAULT_TIME_ZONE содержит неверный часовой пояс."
+            ) from exc
 
         currency_code = extracted.get("currency_code")
         currency = None
