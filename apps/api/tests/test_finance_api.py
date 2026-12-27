@@ -1115,7 +1115,7 @@ def test_receipt_review_confirms_itemized_expense_once(
     assert mismatch.status_code == 200
     invalid_confirm = client.post(
         f"/api/v1/receipts/{receipt_id}/confirm",
-        json={"account_id": account_id},
+        json={"account_id": account_id, "reviewed": True},
     )
     assert invalid_confirm.status_code == 422
 
@@ -1126,11 +1126,11 @@ def test_receipt_review_confirms_itemized_expense_once(
     assert corrected.status_code == 200
     confirmed = client.post(
         f"/api/v1/receipts/{receipt_id}/confirm",
-        json={"account_id": account_id},
+        json={"account_id": account_id, "reviewed": True},
     )
     repeated = client.post(
         f"/api/v1/receipts/{receipt_id}/confirm",
-        json={"account_id": account_id},
+        json={"account_id": account_id, "reviewed": True},
     )
     assert confirmed.status_code == 200
     assert repeated.status_code == 200
