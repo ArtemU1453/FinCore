@@ -264,6 +264,12 @@ def _budget_report(db: Session, budget: Budget) -> dict[str, object]:
     ).all()
 
     for allocation, transaction in expense_rows:
+        if (
+            budget.total_limit_minor is None
+            and category_limits
+            and allocation.category_id not in category_limits
+        ):
+            continue
         source_currency = db.get(Currency, allocation.currency_code)
         if source_currency is None:
             unconverted_allocations += 1
