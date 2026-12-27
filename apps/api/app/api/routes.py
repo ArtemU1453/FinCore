@@ -20,6 +20,7 @@ from app.api.schemas import (
     AccountRead,
     BudgetCreate,
     BudgetRead,
+    AnalyticsRead,
     CategoryCreate,
     CategoryRead,
     ExchangeCreate,
@@ -228,6 +229,149 @@ def create_exchange_rate_override(
     return _exchange_rate_payload(item)
 
 
+
+
+
+
+def _analytics_category_rows(
+    db: Session,
+    totals: dict[UUID, int],
+    direction_total: int,
+) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for category_id, amount_minor in totals.items():
+        category = db.get(Category, category_id)
+        rows.append(
+            {
+                "category_id": category_id,
+                "category_name": category.name if category is not None else "Категория удалена",
+                "amount_minor": amount_minor,
+                "share_percent": _budget_usage_percent(amount_minor, direction_total),
+            }
+        )
+    return sorted(rows, key=lambda item: int(item["amount_minor"]), reverse=True)
+
+
+@router.get("/analytics", response_model=AnalyticsRead)
+def get_analytics(
+    from_date: date | None = Query(default=None, alias="from"),
+    to_date: date | None = Query(default=None, alias="to"),
+    currency_code: str = Query(default="BYN", min_length=3, max_length=3),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    today = datetime.now(ZoneInfo("Europe/Minsk")).date()
+    effective_from = from_date or date(today.year, 1, 1)
+    effective_to = to_date or today
+    if effective_from > effective_to:
+        raise HTTPException(status_code=422, detail="Начало периода не может быть позже его окончания.")
+
+    target_code = currency_code.upper()
+    target_currency = db.get(Currency, target_code)
+    if target_currency is None or not target_currency.is_active:
+        raise HTTPException(status_code=422, detail="Валюта отчёта неизвестна или отключена.")
+
+    monthly_totals: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"income_minor": 0, "expense_minor": 0}
+    )
+    category_totals: dict[str, dict[UUID, int]] = {
+        "income": defaultdict(int),
+        "expense": defaultdict(int),
+    }
+    direction_totals = {"income": 0, "expense": 0}
+    unconverted_allocations = 0
+
+    rows = db.execute(
+        select(CategoryAllocation, Transaction)
+        .join(Transaction, Transaction.id == CategoryAllocation.transaction_id)
+        .where(
+            CategoryAllocation.direction.in_(("income", "expense")),
+            Transaction.status == "posted",
+            Transaction.local_date >= effective_from,
+            Transaction.local_date <= effective_to,
+        )
+        .order_by(Transaction.local_date, Transaction.created_at, Transaction.id)
+    ).all()
+
+    for allocation, transaction in rows:
+        source_currency = db.get(Currency, allocation.currency_code)
+        if source_currency is None:
+            unconverted_allocations += 1
+            continue
+        rate = get_effective_rate(
+            db,
+            allocation.currency_code,
+            target_code,
+            transaction.local_date,
+        )
+        if rate is None:
+            unconverted_allocations += 1
+            continue
+        source_major = Decimal(allocation.amount_minor) / (
+            Decimal(10) ** source_currency.minor_units
+        )
+        converted_minor = (
+            source_major
+            * rate
+            * (Decimal(10) ** target_currency.minor_units)
+        ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        amount = int(converted_minor)
+        direction = allocation.direction
+        direction_totals[direction] += amount
+        category_totals[direction][allocation.category_id] += amount
+        period_key = transaction.local_date.strftime("%Y-%m")
+        monthly_totals[period_key][f"{direction}_minor"] += amount
+
+    monthly: list[dict[str, object]] = []
+    cursor = date(effective_from.year, effective_from.month, 1)
+    last_month = date(effective_to.year, effective_to.month, 1)
+    while cursor <= last_month:
+        period_key = cursor.strftime("%Y-%m")
+        month = monthly_totals[period_key]
+        monthly.append(
+            {
+                "period": period_key,
+                "income_minor": month["income_minor"],
+                "expense_minor": month["expense_minor"],
+                "net_minor": month["income_minor"] - month["expense_minor"],
+            }
+        )
+        cursor = (
+            date(cursor.year + 1, 1, 1)
+            if cursor.month == 12
+            else date(cursor.year, cursor.month + 1, 1)
+        )
+
+    income_minor = direction_totals["income"]
+    expense_minor = direction_totals["expense"]
+    net_minor = income_minor - expense_minor
+    savings_rate = (
+        str(
+            (Decimal(net_minor) * Decimal("100") / Decimal(income_minor)).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP,
+            )
+        )
+        if income_minor > 0
+        else None
+    )
+    return {
+        "from_date": effective_from,
+        "to_date": effective_to,
+        "currency_code": target_code,
+        "income_minor": income_minor,
+        "expense_minor": expense_minor,
+        "net_minor": net_minor,
+        "savings_rate_percent": savings_rate,
+        "unconverted_allocations": unconverted_allocations,
+        "is_complete": unconverted_allocations == 0,
+        "monthly": monthly,
+        "expense_categories": _analytics_category_rows(
+            db, category_totals["expense"], expense_minor
+        ),
+        "income_categories": _analytics_category_rows(
+            db, category_totals["income"], income_minor
+        ),
+    }
 
 
 def _budget_usage_percent(spent_minor: int, limit_minor: int) -> str:
