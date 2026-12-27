@@ -368,7 +368,10 @@ class ReceiptItemCategoryRule(Base):
     __tablename__ = "receipt_item_category_rules"
     __table_args__ = (
         UniqueConstraint("name_key", "merchant_key", name="uq_receipt_category_rule_name_merchant"),
-        CheckConstraint("confirmation_count > 0", name="ck_receipt_category_rule_confirmation_count"),
+        CheckConstraint(
+            "confirmation_count > 0",
+            name="ck_receipt_category_rule_confirmation_count",
+        ),
         Index("ix_receipt_category_rule_lookup", "merchant_key", "name_key"),
     )
 
