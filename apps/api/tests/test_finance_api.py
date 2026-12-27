@@ -15,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.deps import get_db
 from app.db.base import Base
 from app.main import app
-from app.models.ledger import Category, Currency, ExchangeRate
+from app.models.ledger import Category, CategoryAllocation, Currency, ExchangeRate
 from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
 
 engine = create_engine(
@@ -560,3 +560,97 @@ def test_account_reporting_balance_uses_effective_historical_byn_rate() -> None:
     assert eur["balance_byn_rate_date"] == rate_day.isoformat()
     assert eur["balance_byn_is_manual_override"] is True
     assert unpriced["balance_byn_minor"] is None
+
+
+
+def test_fx_exchange_posts_two_currencies_and_fee_once_with_idempotency() -> None:
+    now = datetime.now(timezone.utc)
+    local_date = now.astimezone(ZoneInfo("Europe/Minsk")).date()
+    source_account = client.post(
+        "/api/v1/accounts",
+        json={
+            "name": "Евровый счёт",
+            "account_type": "bank",
+            "currency_code": "EUR",
+            "opening_balance_minor": 50_000,
+            "opening_date": local_date.isoformat(),
+        },
+    )
+    target_account_id = create_account("Счёт BYN")
+    category_id = uuid4()
+    with TestingSessionLocal() as db:
+        db.add(Category(id=category_id, name="Банковские комиссии", category_type="expense"))
+        db.commit()
+
+    payload = {
+        "source_account_id": source_account.json()["id"],
+        "target_account_id": target_account_id,
+        "source_amount_minor": 10_000,
+        "target_amount_minor": 37_000,
+        "fee_amount_minor": 100,
+        "fee_category_id": str(category_id),
+        "occurred_at": now.isoformat(),
+        "local_date": local_date.isoformat(),
+        "time_zone": "Europe/Minsk",
+        "description": "Обмен EUR на BYN",
+    }
+    headers = {"Idempotency-Key": "fx-exchange-operation-0001"}
+
+    first = client.post("/api/v1/exchanges", headers=headers, json=payload)
+    second = client.post("/api/v1/exchanges", headers=headers, json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert first.json()["id"] == second.json()["id"]
+    transaction = first.json()
+    assert transaction["transaction_type"] == "fx_exchange"
+    assert Decimal(str(transaction["exchange_rate"])) == Decimal("3.7")
+    assert transaction["exchange_source_amount_minor"] == 10_000
+    assert transaction["exchange_target_amount_minor"] == 37_000
+    assert transaction["exchange_fee_minor"] == 100
+    assert transaction["exchange_fee_currency_code"] == "EUR"
+
+    movements = {item["account_id"]: item for item in transaction["movements"]}
+    assert movements[source_account.json()["id"]]["amount_minor"] == -10_100
+    assert movements[target_account_id]["amount_minor"] == 37_000
+
+    accounts = {item["id"]: item for item in client.get("/api/v1/accounts").json()}
+    assert accounts[source_account.json()["id"]]["balance_minor"] == 39_900
+    assert accounts[target_account_id]["balance_minor"] == 137_000
+
+    with TestingSessionLocal() as db:
+        allocations = db.query(CategoryAllocation).filter_by(transaction_id=UUID(transaction["id"])).all()
+        assert len(allocations) == 1
+        assert allocations[0].direction == "expense"
+        assert allocations[0].amount_minor == 100
+
+
+def test_fx_exchange_rejects_same_currency_accounts_and_missing_fee_category() -> None:
+    first_account = create_account("Первый BYN")
+    second_account = create_account("Второй BYN")
+    now = datetime.now(timezone.utc)
+    local_date = now.astimezone(ZoneInfo("Europe/Minsk")).date().isoformat()
+    payload = {
+        "source_account_id": first_account,
+        "target_account_id": second_account,
+        "source_amount_minor": 1_000,
+        "target_amount_minor": 1_000,
+        "fee_amount_minor": 0,
+        "occurred_at": now.isoformat(),
+        "local_date": local_date,
+        "time_zone": "Europe/Minsk",
+    }
+    response = client.post(
+        "/api/v1/exchanges",
+        headers={"Idempotency-Key": "fx-exchange-same-currency"},
+        json=payload,
+    )
+    assert response.status_code == 422
+
+    payload["fee_amount_minor"] = 100
+    response = client.post(
+        "/api/v1/exchanges",
+        headers={"Idempotency-Key": "fx-exchange-fee-no-category"},
+        json=payload,
+    )
+    assert response.status_code == 422
