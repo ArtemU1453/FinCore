@@ -333,6 +333,66 @@ export default function App() {
     });
   }
 
+  function handleCreateBudget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAction(async () => {
+      const currency = currencyFor(budgetCurrency);
+      if (!currency) throw new Error("Выберите валюту бюджета.");
+      if (!budgetName.trim()) throw new Error("Укажите название бюджета.");
+
+      const totalLimitMinor = budgetTotalLimit.trim()
+        ? parseAmount(budgetTotalLimit, currency.minor_units)
+        : undefined;
+      const filledLines = budgetLines.filter(
+        (line) => line.categoryId.trim() || line.amount.trim(),
+      );
+      if (filledLines.some((line) => !line.categoryId || !line.amount.trim())) {
+        throw new Error("Заполните категорию и лимит для каждой строки бюджета.");
+      }
+      const limits = filledLines.map((line) => ({
+        category_id: line.categoryId,
+        limit_minor: parseAmount(line.amount, currency.minor_units),
+      }));
+      if (totalLimitMinor === undefined && limits.length === 0) {
+        throw new Error("Укажите общий лимит или хотя бы один лимит по категории.");
+      }
+      if (
+        totalLimitMinor !== undefined
+        && limits.reduce((sum, item) => sum + item.limit_minor, 0) > totalLimitMinor
+      ) {
+        throw new Error("Сумма лимитов категорий не может превышать общий лимит.");
+      }
+
+      const payload: BudgetCreatePayload = {
+        name: budgetName.trim(),
+        period_type: budgetPeriodType,
+        start_date: budgetStartDate,
+        end_date: budgetEndDate,
+        currency_code: budgetCurrency,
+        total_limit_minor: totalLimitMinor,
+        limits,
+      };
+      await api.createBudget(payload);
+      const nextBudgets = await api.budgets();
+      setBudgets(nextBudgets);
+      await setCache("budgets", nextBudgets);
+      setBudgetName("");
+      setBudgetTotalLimit("");
+      setBudgetLines([{ categoryId: "", amount: "" }]);
+      setShowBudgetForm(false);
+      setView("budgets");
+    });
+  }
+
+  function handleArchiveBudget(budgetId: string) {
+    void runAction(async () => {
+      await api.archiveBudget(budgetId);
+      const nextBudgets = await api.budgets();
+      setBudgets(nextBudgets);
+      await setCache("budgets", nextBudgets);
+    });
+  }
+
   function handleSyncRates() {
     void runAction(async () => {
       const summary = await api.syncExchangeRates();
