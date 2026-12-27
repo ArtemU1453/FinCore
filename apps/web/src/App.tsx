@@ -1001,7 +1001,7 @@ function TransactionList({
     return (
       <div className="empty-state compact-empty">
         <strong>Операций пока нет</strong>
-        <p>Добавьте доход, расход или перевод, чтобы начать историю.</p>
+        <p>Добавьте доход, расход, перевод или обмен, чтобы начать историю.</p>
       </div>
     );
   }
@@ -1010,27 +1010,68 @@ function TransactionList({
     <div className="transaction-list">
       {transactions.map((transaction) => {
         const movement = transaction.movements[0];
+        const targetMovement = transaction.movements[1];
         const account = accounts.find((item) => item.id === movement?.account_id);
+        const targetAccount = accounts.find((item) => item.id === targetMovement?.account_id);
         const currency = currencies.find((item) => item.code === movement?.currency_code);
+        const targetCurrency = currencies.find((item) => item.code === targetMovement?.currency_code);
+        const feeCurrency = currencies.find((item) => item.code === transaction.exchange_fee_currency_code);
         const amountMinor = movement?.amount_minor ?? 0;
         const isIncome = transaction.transaction_type === "income";
         const isTransfer = transaction.transaction_type === "transfer";
+        const isExchange = transaction.transaction_type === "fx_exchange";
+        const title = transaction.description || (
+          isExchange
+            ? `Обмен ${movement?.currency_code ?? ""} → ${targetMovement?.currency_code ?? ""}`
+            : transactionLabel(transaction.transaction_type)
+        );
         return (
           <article className="transaction-row" key={transaction.id}>
-            <div className={isIncome ? "transaction-icon income-icon" : isTransfer ? "transaction-icon transfer-icon" : "transaction-icon expense-icon"}>
-              {isIncome ? "↙" : isTransfer ? "⇄" : "↗"}
+            <div className={isIncome ? "transaction-icon income-icon" : isTransfer || isExchange ? "transaction-icon transfer-icon" : "transaction-icon expense-icon"}>
+              {isIncome ? "↙" : isTransfer || isExchange ? "⇄" : "↗"}
             </div>
             <div className="transaction-meta">
-              <strong>{transaction.description || transactionLabel(transaction.transaction_type)}</strong>
-              <span>{dateLabel(transaction.local_date)} · {account?.name ?? transactionLabel(transaction.transaction_type)}</span>
+              <strong>{title}</strong>
+              <span>
+                {dateLabel(transaction.local_date)} · {account?.name ?? transactionLabel(transaction.transaction_type)}
+                {isExchange && targetAccount ? ` → ${targetAccount.name}` : ""}
+              </span>
             </div>
-            <div className={isIncome ? "transaction-amount positive" : isTransfer ? "transaction-amount" : "transaction-amount negative"}>
-              <CurrencyAmount
-                amountMinor={Math.abs(amountMinor)}
-                currency={movement?.currency_code ?? "BYN"}
-                minorUnits={currency?.minor_units ?? 2}
-              />
-            </div>
+            {isExchange ? (
+              <div className="exchange-transaction-amount">
+                <strong>
+                  −<CurrencyAmount
+                    amountMinor={transaction.exchange_source_amount_minor ?? Math.abs(amountMinor)}
+                    currency={movement?.currency_code ?? "BYN"}
+                    minorUnits={currency?.minor_units ?? 2}
+                  />
+                </strong>
+                <strong>
+                  +<CurrencyAmount
+                    amountMinor={transaction.exchange_target_amount_minor ?? Math.abs(targetMovement?.amount_minor ?? 0)}
+                    currency={targetMovement?.currency_code ?? "BYN"}
+                    minorUnits={targetCurrency?.minor_units ?? 2}
+                  />
+                </strong>
+                {(transaction.exchange_fee_minor ?? 0) > 0 && (
+                  <small>
+                    Комиссия: <CurrencyAmount
+                      amountMinor={transaction.exchange_fee_minor ?? 0}
+                      currency={transaction.exchange_fee_currency_code ?? "BYN"}
+                      minorUnits={feeCurrency?.minor_units ?? 2}
+                    />
+                  </small>
+                )}
+              </div>
+            ) : (
+              <div className={isIncome ? "transaction-amount positive" : isTransfer ? "transaction-amount" : "transaction-amount negative"}>
+                <CurrencyAmount
+                  amountMinor={Math.abs(amountMinor)}
+                  currency={movement?.currency_code ?? "BYN"}
+                  minorUnits={currency?.minor_units ?? 2}
+                />
+              </div>
+            )}
           </article>
         );
       })}
