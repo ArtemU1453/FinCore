@@ -950,6 +950,8 @@ select { appearance: auto; }
 }
 .receipt-detail-heading h3 { margin: 0; overflow-wrap: anywhere; }
 .receipt-ocr-note {
+  display: grid;
+  gap: 7px;
   margin: 0;
   padding: 10px 12px;
   border-radius: 12px;
@@ -957,6 +959,21 @@ select { appearance: auto; }
   color: #69745f;
   font-size: 11px;
   line-height: 1.5;
+}
+.receipt-ocr-note p { margin: 0; }
+.receipt-review-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--text, #252a22);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.receipt-review-confirm input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
 }
 .receipt-details-form { margin-bottom: 0; }
 .receipt-items-section {
