@@ -1,4 +1,9 @@
-from app.models.auth import AuthSession, AuthUser
+from app.models.auth import (
+    AuthSession,
+    AuthUser,
+    PasskeyCredential,
+    WebAuthnChallenge,
+)
 from app.models.ledger import (
     Account,
     AccountMovement,
@@ -12,6 +17,8 @@ from app.models.ledger import (
 __all__ = [
     "AuthSession",
     "AuthUser",
+    "PasskeyCredential",
+    "WebAuthnChallenge",
     "Account",
     "AccountMovement",
     "Category",
