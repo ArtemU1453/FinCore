@@ -436,7 +436,9 @@ def export_json(db: Session = Depends(get_db)) -> Response:
                 "version": item.version,
                 "exchange_source_amount_minor": item.exchange_source_amount_minor,
                 "exchange_target_amount_minor": item.exchange_target_amount_minor,
-                "exchange_rate": str(item.exchange_rate) if item.exchange_rate is not None else None,
+                "exchange_rate": (
+                    str(item.exchange_rate) if item.exchange_rate is not None else None
+                ),
                 "exchange_fee_minor": item.exchange_fee_minor,
                 "exchange_fee_currency_code": item.exchange_fee_currency_code,
                 "movements": [
