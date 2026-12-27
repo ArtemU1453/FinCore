@@ -64,17 +64,17 @@ from app.models.ledger import (
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
+from app.services.exchange_rates import (
+    NBRBRateProviderError,
+    get_effective_rate,
+    sync_nbrb_rates,
+)
 from app.services.receipt_storage import (
     MAX_RECEIPT_UPLOAD_BYTES,
     detect_receipt_content_type,
     normalize_original_filename,
     resolve_receipt_file,
     store_receipt_file,
-)
-from app.services.exchange_rates import (
-    NBRBRateProviderError,
-    get_effective_rate,
-    sync_nbrb_rates,
 )
 
 router = APIRouter(
@@ -1585,7 +1585,10 @@ def update_receipt(
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
     if receipt.status in {"confirmed", "rejected"}:
-        raise HTTPException(status_code=409, detail="Проведённый или отклонённый чек нельзя изменить.")
+        raise HTTPException(
+            status_code=409,
+            detail="Проведённый или отклонённый чек нельзя изменить.",
+        )
 
     changes = payload.model_dump(exclude_unset=True)
     if "currency_code" in changes and changes["currency_code"] is not None:
