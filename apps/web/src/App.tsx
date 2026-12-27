@@ -505,6 +505,9 @@ export default function App() {
   function handleConfirmReceipt() {
     if (!selectedReceiptId) return;
     void runAction(async () => {
+      if (reviewedReceiptId !== selectedReceiptId) {
+        throw new Error("Сначала подтвердите, что проверили все данные и товарные позиции чека.");
+      }
       if (!receiptAccountId) throw new Error("Выберите счёт для списания.");
       await api.confirmReceipt(selectedReceiptId, receiptAccountId);
       await loadDashboard();
