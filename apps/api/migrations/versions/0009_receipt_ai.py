@@ -18,7 +18,10 @@ depends_on = None
 def upgrade() -> None:
     op.add_column("receipts", sa.Column("ai_model", sa.String(length=80), nullable=True))
     op.add_column("receipts", sa.Column("analyzed_at", sa.DateTime(timezone=True), nullable=True))
-    op.add_column("receipts", sa.Column("analysis_started_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column(
+        "receipts",
+        sa.Column("analysis_started_at", sa.DateTime(timezone=True), nullable=True),
+    )
     op.add_column(
         "receipts",
         sa.Column("recognition_data", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
