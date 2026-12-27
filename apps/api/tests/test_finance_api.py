@@ -10,6 +10,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -347,7 +348,6 @@ def test_manual_exports_include_full_transaction_movements_and_allocations() -> 
     )
     assert budget_response.status_code == 201
     budget_id = budget_response.json()["id"]
-
     json_response = client.get("/api/v1/export/json")
     assert json_response.status_code == 200
     assert "attachment;" in json_response.headers["content-disposition"]
@@ -697,8 +697,7 @@ def test_fx_exchange_rejects_same_currency_accounts_and_missing_fee_category() -
 
 
 def test_monthly_budget_tracks_expenses_and_category_limits() -> None:
-    today = datetime.now(ZoneInfo("Europe/Minsk")).date()
-    start_date = today.replace(day=1)
+    today = datetime.now(ZoneInfo("Europe/Minsk")).date()    start_date = today.replace(day=1)
     end_date = today.replace(day=calendar.monthrange(today.year, today.month)[1])
     account_id = create_account("Бюджетный счёт")
     category_id = uuid4()
@@ -1047,8 +1046,7 @@ def test_receipt_review_confirms_itemized_expense_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))
-    upload = client.post(
+    monkeypatch.setenv("FINCORE_STORAGE_PATH", str(tmp_path))    upload = client.post(
         "/api/v1/receipts/upload",
         files={"file": ("receipt.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
     )
