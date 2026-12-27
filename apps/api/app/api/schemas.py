@@ -289,3 +289,32 @@ class BudgetRead(BaseModel):
     is_complete: bool
     is_active: bool
     limits: list[BudgetLineRead]
+
+
+class AnalyticsPeriodRead(BaseModel):
+    period: str
+    income_minor: int
+    expense_minor: int
+    net_minor: int
+
+
+class AnalyticsCategoryRead(BaseModel):
+    category_id: UUID
+    category_name: str
+    amount_minor: int
+    share_percent: str
+
+
+class AnalyticsRead(BaseModel):
+    from_date: date
+    to_date: date
+    currency_code: str
+    income_minor: int
+    expense_minor: int
+    net_minor: int
+    savings_rate_percent: str | None
+    unconverted_allocations: int
+    is_complete: bool
+    monthly: list[AnalyticsPeriodRead]
+    expense_categories: list[AnalyticsCategoryRead]
+    income_categories: list[AnalyticsCategoryRead]
