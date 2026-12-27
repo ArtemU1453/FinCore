@@ -697,7 +697,6 @@ export default function App() {
         <button className={view === "overview" ? "nav-item active" : "nav-item"} onClick={() => setView("overview")}>Обзор</button>
         <button className={view === "transactions" ? "nav-item active" : "nav-item"} onClick={() => setView("transactions")}>Операции</button>
         <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>
-        <button className={view === "budgets" ? "nav-item active" : "nav-item"} onClick={() => setView("budgets")}>Бюджеты</button>\n        <button className={view === "settings" ? "nav-item active" : "nav-item"} onClick={() => setView("settings")}>Настройки</button>
       </nav>
 
       {error && <div className="inline-error" role="alert">{error}</div>}
