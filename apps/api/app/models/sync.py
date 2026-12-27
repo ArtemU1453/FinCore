@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Uuid, event, inspect
 from sqlalchemy.dialects.postgresql import JSONB
@@ -95,6 +95,8 @@ def record_sync_changes(session: Session, _flush_context: object, _instances: ob
             operation = "delete"
         elif item in session.new:
             operation = "upsert"
+            if hasattr(item, "id") and item.id is None:
+                item.id = uuid4()
             if hasattr(item, "version") and item.version is None:
                 item.version = 1
         elif session.is_modified(item, include_collections=False):
