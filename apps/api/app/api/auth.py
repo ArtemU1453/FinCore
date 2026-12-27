@@ -83,6 +83,16 @@ def require_auth(
     return user
 
 
+@router.get("/status")
+def auth_status(db: Session = Depends(get_db)) -> dict[str, bool]:
+    owner_configured = db.scalar(select(AuthUser.id).limit(1)) is not None
+    setup_enabled = os.getenv("FINCORE_ALLOW_SETUP", "false").lower() == "true"
+    return {
+        "owner_configured": owner_configured,
+        "setup_enabled": setup_enabled and not owner_configured,
+    }
+
+
 @router.post("/setup", status_code=status.HTTP_201_CREATED)
 def setup_owner(
     payload: PasswordRequest,
