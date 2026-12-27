@@ -8,7 +8,8 @@ from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -27,6 +28,11 @@ from app.api.schemas import (
     ExchangeRateOverrideCreate,
     ExchangeRateRead,
     ExchangeRateSyncResult,
+    ReceiptConfirmCreate,
+    ReceiptItemCreate,
+    ReceiptItemUpdate,
+    ReceiptRead,
+    ReceiptUpdate,
     TransactionCreate,
     TransactionRead,
 )
@@ -34,15 +40,26 @@ from app.domain.ledger import build_transfer_movements
 from app.models.ledger import (
     Account,
     AccountMovement,
+    Attachment,
     Budget,
     BudgetLimit,
     Category,
     CategoryAllocation,
     Currency,
     ExchangeRate,
+    Receipt,
+    ReceiptItem,
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
+from app.services.receipt_storage import (
+    MAX_RECEIPT_UPLOAD_BYTES,
+    delete_receipt_file,
+    detect_receipt_content_type,
+    normalize_original_filename,
+    resolve_receipt_file,
+    store_receipt_file,
+)
 from app.services.exchange_rates import (
     NBRBRateProviderError,
     get_effective_rate,
@@ -1262,3 +1279,440 @@ def create_exchange(
         .options(selectinload(Transaction.movements))
         .where(Transaction.id == transaction.id)
     )
+
+
+
+def _receipt_payload(db: Session, receipt: Receipt) -> dict[str, object]:
+    attachment = receipt.attachment or db.get(Attachment, receipt.attachment_id)
+    return {
+        "id": receipt.id,
+        "attachment_id": receipt.attachment_id,
+        "original_filename": attachment.original_filename if attachment else "receipt",
+        "content_type": attachment.content_type if attachment else "application/octet-stream",
+        "size_bytes": attachment.size_bytes if attachment else 0,
+        "merchant_name": receipt.merchant_name,
+        "purchased_at": receipt.purchased_at,
+        "local_date": receipt.local_date,
+        "time_zone": receipt.time_zone,
+        "currency_code": receipt.currency_code,
+        "total_minor": receipt.total_minor,
+        "status": receipt.status,
+        "ocr_status": receipt.ocr_status,
+        "ocr_provider": receipt.ocr_provider,
+        "ocr_error": receipt.ocr_error,
+        "transaction_id": receipt.transaction_id,
+        "created_at": receipt.created_at,
+        "items": [
+            {
+                "id": item.id,
+                "position": item.position,
+                "name": item.name,
+                "quantity": item.quantity,
+                "unit": item.unit,
+                "unit_price_minor": item.unit_price_minor,
+                "discount_minor": item.discount_minor,
+                "total_minor": item.total_minor,
+                "category_id": item.category_id,
+                "confidence": item.confidence,
+            }
+            for item in sorted(receipt.items, key=lambda value: value.position)
+        ],
+    }
+
+
+def _load_receipt(db: Session, receipt_id: UUID) -> Receipt | None:
+    return db.scalar(
+        select(Receipt)
+        .options(selectinload(Receipt.attachment), selectinload(Receipt.items))
+        .where(Receipt.id == receipt_id)
+    )
+
+
+def _validate_receipt_item_category(db: Session, category_id: UUID | None) -> None:
+    if category_id is None:
+        return
+    category = db.get(Category, category_id)
+    if category is None or not category.is_active:
+        raise HTTPException(status_code=422, detail="Категория позиции не найдена или отключена.")
+    if category.category_type != "expense":
+        raise HTTPException(
+            status_code=422,
+            detail="Позицию чека можно отнести только к категории расходов.",
+        )
+
+
+@router.post(
+    "/receipts/upload",
+    response_model=ReceiptRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_receipt(
+    file: UploadFile = File(...),
+    response: Response = None,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    data = await file.read(MAX_RECEIPT_UPLOAD_BYTES + 1)
+    await file.close()
+    if not data:
+        raise HTTPException(status_code=422, detail="Файл пуст.")
+    if len(data) > MAX_RECEIPT_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Размер файла превышает 15 МБ.")
+
+    content_type = detect_receipt_content_type(data)
+    if content_type is None:
+        raise HTTPException(
+            status_code=415,
+            detail="Поддерживаются PDF, JPEG, PNG, WebP и HEIC.",
+        )
+
+    digest = hashlib.sha256(data).hexdigest()
+    existing_attachment = db.scalar(
+        select(Attachment).where(Attachment.sha256 == digest)
+    )
+    if existing_attachment is not None:
+        existing_receipt = _load_receipt(db, existing_attachment.receipt.id) if existing_attachment.receipt else None
+        if existing_receipt is None:
+            raise HTTPException(status_code=409, detail="Файл уже загружен без записи чека.")
+        if response is not None:
+            response.status_code = status.HTTP_200_OK
+        return _receipt_payload(db, existing_receipt)
+
+    storage_key, stored_path = store_receipt_file(data, content_type)
+    attachment = Attachment(
+        original_filename=normalize_original_filename(file.filename),
+        content_type=content_type,
+        size_bytes=len(data),
+        sha256=digest,
+        storage_key=storage_key,
+    )
+    receipt = Receipt(
+        attachment=attachment,
+        status="uploaded",
+        ocr_status="not_started",
+    )
+    db.add(receipt)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        stored_path.unlink(missing_ok=True)
+        existing_attachment = db.scalar(
+            select(Attachment).where(Attachment.sha256 == digest)
+        )
+        if existing_attachment is None or existing_attachment.receipt is None:
+            raise
+        existing_receipt = _load_receipt(db, existing_attachment.receipt.id)
+        if response is not None:
+            response.status_code = status.HTTP_200_OK
+        return _receipt_payload(db, existing_receipt)
+    except Exception:
+        db.rollback()
+        stored_path.unlink(missing_ok=True)
+        raise
+
+    loaded_receipt = _load_receipt(db, receipt.id)
+    return _receipt_payload(db, loaded_receipt)
+
+
+@router.get("/receipts", response_model=list[ReceiptRead])
+def list_receipts(db: Session = Depends(get_db)) -> list[dict[str, object]]:
+    receipts = db.scalars(
+        select(Receipt)
+        .options(selectinload(Receipt.attachment), selectinload(Receipt.items))
+        .order_by(Receipt.created_at.desc())
+    ).all()
+    return [_receipt_payload(db, receipt) for receipt in receipts]
+
+
+@router.get("/receipts/{receipt_id}", response_model=ReceiptRead)
+def get_receipt(receipt_id: UUID, db: Session = Depends(get_db)) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    return _receipt_payload(db, receipt)
+
+
+@router.get("/receipts/{receipt_id}/file")
+def get_receipt_file(receipt_id: UUID, db: Session = Depends(get_db)) -> FileResponse:
+    receipt = db.get(Receipt, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    attachment = db.get(Attachment, receipt.attachment_id)
+    if attachment is None:
+        raise HTTPException(status_code=404, detail="Файл чека не найден.")
+    try:
+        path = resolve_receipt_file(attachment.storage_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Файл чека недоступен.") from exc
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Файл чека не найден на диске.")
+    return FileResponse(
+        path,
+        media_type=attachment.content_type,
+        filename=attachment.original_filename,
+        content_disposition_type="inline",
+    )
+
+
+@router.patch("/receipts/{receipt_id}", response_model=ReceiptRead)
+def update_receipt(
+    receipt_id: UUID,
+    payload: ReceiptUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    if receipt.status in {"confirmed", "rejected"}:
+        raise HTTPException(status_code=409, detail="Проведённый или отклонённый чек нельзя изменить.")
+
+    changes = payload.model_dump(exclude_unset=True)
+    if "currency_code" in changes and changes["currency_code"] is not None:
+        currency = db.get(Currency, changes["currency_code"])
+        if currency is None or not currency.is_active:
+            raise HTTPException(status_code=422, detail="Валюта чека неизвестна или отключена.")
+
+    effective_purchased_at = changes.get("purchased_at", receipt.purchased_at)
+    effective_local_date = changes.get("local_date", receipt.local_date)
+    effective_time_zone = changes.get("time_zone", receipt.time_zone)
+    if (
+        effective_purchased_at is not None
+        and effective_local_date is not None
+        and effective_time_zone is not None
+        and effective_purchased_at.astimezone(ZoneInfo(effective_time_zone)).date()
+        != effective_local_date
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Дата чека не совпадает с purchased_at в указанном часовом поясе.",
+        )
+
+    for field, value in changes.items():
+        setattr(receipt, field, value)
+    receipt.status = "needs_review"
+    receipt.version += 1
+    db.commit()
+    return _receipt_payload(db, _load_receipt(db, receipt.id))
+
+
+@router.post("/receipts/{receipt_id}/items", response_model=ReceiptRead)
+def add_receipt_item(
+    receipt_id: UUID,
+    payload: ReceiptItemCreate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    if receipt.status in {"confirmed", "rejected"}:
+        raise HTTPException(status_code=409, detail="Нельзя изменить закрытый чек.")
+    _validate_receipt_item_category(db, payload.category_id)
+    last_position = db.scalar(
+        select(func.max(ReceiptItem.position)).where(ReceiptItem.receipt_id == receipt.id)
+    )
+    receipt.items.append(
+        ReceiptItem(
+            position=(last_position if last_position is not None else -1) + 1,
+            name=payload.name,
+            quantity=payload.quantity,
+            unit=payload.unit,
+            unit_price_minor=payload.unit_price_minor,
+            discount_minor=payload.discount_minor,
+            total_minor=payload.total_minor,
+            category_id=payload.category_id,
+        )
+    )
+    receipt.status = "needs_review"
+    receipt.version += 1
+    db.commit()
+    return _receipt_payload(db, _load_receipt(db, receipt.id))
+
+
+@router.patch("/receipts/{receipt_id}/items/{item_id}", response_model=ReceiptRead)
+def update_receipt_item(
+    receipt_id: UUID,
+    item_id: UUID,
+    payload: ReceiptItemUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    if receipt.status in {"confirmed", "rejected"}:
+        raise HTTPException(status_code=409, detail="Нельзя изменить закрытый чек.")
+    item = next((entry for entry in receipt.items if entry.id == item_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Позиция чека не найдена.")
+
+    changes = payload.model_dump(exclude_unset=True)
+    if "category_id" in changes:
+        _validate_receipt_item_category(db, changes["category_id"])
+    if "name" in changes and changes["name"] is not None:
+        changes["name"] = changes["name"].strip()
+        if not changes["name"]:
+            raise HTTPException(status_code=422, detail="Название позиции не может быть пустым.")
+    for field, value in changes.items():
+        setattr(item, field, value)
+    receipt.status = "needs_review"
+    receipt.version += 1
+    db.commit()
+    return _receipt_payload(db, _load_receipt(db, receipt.id))
+
+
+@router.delete(
+    "/receipts/{receipt_id}/items/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_receipt_item(receipt_id: UUID, item_id: UUID, db: Session = Depends(get_db)) -> Response:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    if receipt.status in {"confirmed", "rejected"}:
+        raise HTTPException(status_code=409, detail="Нельзя изменить закрытый чек.")
+    item = next((entry for entry in receipt.items if entry.id == item_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Позиция чека не найдена.")
+    db.delete(item)
+    receipt.status = "needs_review"
+    receipt.version += 1
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/receipts/{receipt_id}/confirm", response_model=ReceiptRead)
+def confirm_receipt(
+    receipt_id: UUID,
+    payload: ReceiptConfirmCreate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    if receipt.status == "confirmed" and receipt.transaction_id is not None:
+        return _receipt_payload(db, receipt)
+    if receipt.status == "rejected":
+        raise HTTPException(status_code=409, detail="Отклонённый чек нельзя провести.")
+    if (
+        receipt.purchased_at is None
+        or receipt.local_date is None
+        or receipt.time_zone is None
+        or receipt.currency_code is None
+        or receipt.total_minor is None
+    ):
+        raise HTTPException(status_code=422, detail="Заполните дату, валюту и итоговую сумму чека.")
+    if (
+        receipt.purchased_at.astimezone(ZoneInfo(receipt.time_zone)).date()
+        != receipt.local_date
+    ):
+        raise HTTPException(status_code=422, detail="Дата чека не совпадает с часовым поясом.")
+    account = db.get(Account, payload.account_id)
+    if account is None or not account.is_active:
+        raise HTTPException(status_code=404, detail="Счёт не найден или отключён.")
+    if account.currency_code != receipt.currency_code:
+        raise HTTPException(
+            status_code=422,
+            detail="Валюта счёта должна совпадать с валютой чека.",
+        )
+    if not receipt.items:
+        raise HTTPException(status_code=422, detail="Добавьте товарные позиции чека.")
+
+    allocations_by_category: dict[UUID, int] = defaultdict(int)
+    item_total = 0
+    for item in receipt.items:
+        if item.total_minor is None or item.total_minor <= 0 or item.category_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="У каждой позиции должна быть сумма и категория расходов.",
+            )
+        _validate_receipt_item_category(db, item.category_id)
+        item_total += item.total_minor
+        allocations_by_category[item.category_id] += item.total_minor
+    if item_total != receipt.total_minor:
+        raise HTTPException(
+            status_code=422,
+            detail="Сумма товарных позиций должна точно совпадать с итогом чека.",
+        )
+
+    idempotency_key = f"receipt-confirm-{receipt.id}"
+    confirmation_payload = {
+        "receipt_id": str(receipt.id),
+        "account_id": str(account.id),
+        "total_minor": receipt.total_minor,
+        "version": receipt.version,
+        "items": [
+            [str(item.id), item.total_minor, str(item.category_id)]
+            for item in receipt.items
+        ],
+    }
+    request_hash = hashlib.sha256(
+        json.dumps(confirmation_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    existing_record = db.get(IdempotencyRecord, idempotency_key)
+    if existing_record is not None:
+        if existing_record.request_hash != request_hash:
+            raise HTTPException(status_code=409, detail="Чек уже проведён с другими данными.")
+        existing_receipt = _load_receipt(db, receipt.id)
+        if existing_receipt.status == "confirmed":
+            return _receipt_payload(db, existing_receipt)
+        raise HTTPException(status_code=409, detail="Найдена незавершённая запись проведения чека.")
+
+    transaction = Transaction(
+        transaction_type="expense",
+        status="posted",
+        occurred_at=receipt.purchased_at,
+        local_date=receipt.local_date,
+        time_zone=receipt.time_zone,
+        description=f"Чек: {receipt.merchant_name}" if receipt.merchant_name else "Покупка по чеку",
+        source="receipt",
+        posted_at=datetime.now(timezone.utc),
+    )
+    transaction.movements = [
+        AccountMovement(
+            account_id=account.id,
+            amount_minor=-receipt.total_minor,
+            currency_code=receipt.currency_code,
+        )
+    ]
+    transaction.allocations = [
+        CategoryAllocation(
+            category_id=category_id,
+            direction="expense",
+            amount_minor=amount_minor,
+            currency_code=receipt.currency_code,
+        )
+        for category_id, amount_minor in allocations_by_category.items()
+    ]
+    db.add(transaction)
+    receipt.status = "confirmed"
+    receipt.transaction = transaction
+    receipt.version += 1
+    db.flush()
+    db.add(
+        IdempotencyRecord(
+            idempotency_key=idempotency_key,
+            request_hash=request_hash,
+            transaction_id=transaction.id,
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing_receipt = _load_receipt(db, receipt.id)
+        if existing_receipt is not None and existing_receipt.status == "confirmed":
+            return _receipt_payload(db, existing_receipt)
+        raise
+    return _receipt_payload(db, _load_receipt(db, receipt.id))
+
+
+@router.post("/receipts/{receipt_id}/reject", response_model=ReceiptRead)
+def reject_receipt(receipt_id: UUID, db: Session = Depends(get_db)) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    if receipt.status == "confirmed":
+        raise HTTPException(status_code=409, detail="Проведённый чек нельзя отклонить.")
+    receipt.status = "rejected"
+    receipt.version += 1
+    db.commit()
+    return _receipt_payload(db, _load_receipt(db, receipt.id))
