@@ -4,7 +4,7 @@ import json
 import os
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
