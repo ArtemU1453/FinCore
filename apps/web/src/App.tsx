@@ -764,6 +764,9 @@ export default function App() {
                     onChange={(event) => {
                       setAccountId(event.target.value);
                       setTargetAccountId("");
+                      setTargetAmount("");
+                      setFeeAmount("");
+                      setFeeCategoryId("");
                     }}
                     required
                   >
@@ -773,7 +776,7 @@ export default function App() {
                 </label>
                 {(transactionType === "transfer" || transactionType === "exchange") ? (
                   <label className="wide-field">{transactionType === "exchange" ? "Счёт зачисления" : "Счёт-получатель"}
-                    <select value={targetAccountId} onChange={(event) => setTargetAccountId(event.target.value)} required>
+                    <select value={targetAccountId} onChange={(event) => { setTargetAccountId(event.target.value); setTargetAmount(""); }} required>
                       <option value="">Выберите счёт</option>
                       {accounts.filter((account) =>
                         account.id !== accountId && (
