@@ -110,7 +110,15 @@ def upgrade() -> None:
         ),
         sa.Column("confidence", sa.Numeric(5, 4), nullable=True),
         sa.CheckConstraint("quantity > 0", name="ck_receipt_item_quantity_positive"),
+        sa.CheckConstraint(
+            "unit_price_minor IS NULL OR unit_price_minor >= 0",
+            name="ck_receipt_item_unit_price_nonnegative",
+        ),
         sa.CheckConstraint("discount_minor >= 0", name="ck_receipt_item_discount_nonnegative"),
+        sa.CheckConstraint(
+            "confidence IS NULL OR confidence BETWEEN 0 AND 1",
+            name="ck_receipt_item_confidence_range",
+        ),
         sa.CheckConstraint(
             "total_minor IS NULL OR total_minor >= 0",
             name="ck_receipt_item_total_nonnegative",
