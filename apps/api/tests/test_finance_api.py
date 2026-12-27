@@ -22,6 +22,7 @@ from app.db.base import Base
 from app.main import app
 from app.models.ledger import (
     Account,
+    Budget,
     Category,
     CategoryAllocation,
     Currency,
@@ -1507,3 +1508,48 @@ def test_receipt_analysis_applies_learned_category_over_ai_suggestion(
     item = analyzed.json()["items"][0]
     assert item["category_id"] == str(corrected_category_id)
     assert item["category_source"] == "rule"
+
+
+
+def test_budget_archive_rejects_stale_version() -> None:
+    today = datetime.now(ZoneInfo("Europe/Minsk")).date()
+    start_date = today.replace(day=1)
+    end_date = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    created = client.post(
+        "/api/v1/budgets",
+        json={
+            "name": "Проверка конфликта",
+            "period_type": "monthly",
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "currency_code": "BYN",
+            "total_limit_minor": 50_000,
+            "limits": [],
+        },
+    )
+    assert created.status_code == 201
+    budget_id = created.json()["id"]
+    assert created.json()["version"] == 1
+
+    with TestingSessionLocal() as db:
+        budget = db.get(Budget, UUID(budget_id))
+        assert budget is not None
+        budget.version = 2
+        db.commit()
+
+    stale_archive = client.delete(
+        f"/api/v1/budgets/{budget_id}",
+        headers={"If-Match": "1"},
+    )
+    assert stale_archive.status_code == 409
+
+    current = client.get("/api/v1/budgets").json()
+    current_budget = next(item for item in current if item["id"] == budget_id)
+    assert current_budget["version"] == 2
+
+    archived = client.delete(
+        f"/api/v1/budgets/{budget_id}",
+        headers={"If-Match": str(current_budget["version"])},
+    )
+    assert archived.status_code == 204
+    assert all(item["id"] != budget_id for item in client.get("/api/v1/budgets").json())
