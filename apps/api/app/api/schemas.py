@@ -98,3 +98,28 @@ class TransactionRead(BaseModel):
     time_zone: str
     description: str | None
     movements: list[MovementRead]
+
+
+
+class CategoryCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    category_type: Literal["income", "expense"]
+    parent_id: UUID | None = None
+    icon: str | None = Field(default=None, max_length=48)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_category_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("name must contain non-whitespace characters")
+        return normalized
+
+
+class CategoryRead(BaseModel):
+    id: UUID
+    parent_id: UUID | None
+    name: str
+    category_type: str
+    icon: str | None
+    is_active: bool
