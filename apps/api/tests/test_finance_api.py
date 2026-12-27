@@ -508,18 +508,22 @@ def test_account_reporting_balance_uses_effective_historical_byn_rate() -> None:
             "opening_date": rate_day.isoformat(),
         },
     )
-    usd_account = client.post(
+    with TestingSessionLocal() as db:
+        db.add(Currency(code="CAD", name="Канадский доллар", symbol_key="cad", minor_units=2))
+        db.commit()
+
+    unpriced_account = client.post(
         "/api/v1/accounts",
         json={
-            "name": "Долларовый счёт без курса",
+            "name": "Счёт без курса",
             "account_type": "bank",
-            "currency_code": "USD",
+            "currency_code": "CAD",
             "opening_balance_minor": 10_000,
             "opening_date": rate_day.isoformat(),
         },
     )
     assert eur_account.status_code == 201
-    assert usd_account.status_code == 201
+    assert unpriced_account.status_code == 201
 
     with TestingSessionLocal() as db:
         db.add_all(
@@ -549,10 +553,10 @@ def test_account_reporting_balance_uses_effective_historical_byn_rate() -> None:
     assert response.status_code == 200
     accounts = {item["id"]: item for item in response.json()}
     eur = accounts[eur_account.json()["id"]]
-    usd = accounts[usd_account.json()["id"]]
+    unpriced = accounts[unpriced_account.json()["id"]]
 
     assert eur["balance_minor"] == 10_000
     assert eur["balance_byn_minor"] == 37_500
     assert eur["balance_byn_rate_date"] == rate_day.isoformat()
     assert eur["balance_byn_is_manual_override"] is True
-    assert usd["balance_byn_minor"] is None
+    assert unpriced["balance_byn_minor"] is None
