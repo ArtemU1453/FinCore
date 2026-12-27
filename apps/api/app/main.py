@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
+from app.api.passkeys import router as passkeys_router
 from app.api.routes import router as finance_router
 
 app = FastAPI(
@@ -13,6 +14,7 @@ app = FastAPI(
 )
 
 app.include_router(auth_router)
+app.include_router(passkeys_router)
 app.include_router(finance_router)
 
 
