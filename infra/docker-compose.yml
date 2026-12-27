@@ -4,18 +4,38 @@ services:
     container_name: fincore-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: fincore
-      POSTGRES_USER: fincore
-      POSTGRES_PASSWORD: fincore_dev_only
+      POSTGRES_DB: ${POSTGRES_DB:-fincore}
+      POSTGRES_USER: ${POSTGRES_USER:-fincore}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fincore_dev_only}
     ports:
       - "5432:5432"
     volumes:
       - fincore-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U fincore -d fincore"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fincore} -d ${POSTGRES_DB:-fincore}"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  backup:
+    build:
+      context: ..
+      dockerfile: infra/backup/Dockerfile
+    profiles: ["backup"]
+    environment:
+      PGHOST: db
+      PGPORT: 5432
+      PGDATABASE: ${POSTGRES_DB:-fincore}
+      PGUSER: ${POSTGRES_USER:-fincore}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-fincore_dev_only}
+      BACKUP_DIR: /backups
+      BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:-}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+    volumes:
+      - ../backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   fincore-postgres:
