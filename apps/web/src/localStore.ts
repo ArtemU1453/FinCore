@@ -138,9 +138,10 @@ export async function clearCache(): Promise<void> {
 
 export async function clearLocalData(): Promise<void> {
   const database = await openDatabase();
-  const transaction = database.transaction(["cache", "pendingTransactions"], "readwrite");
+  const transaction = database.transaction(["cache", "pendingTransactions", "syncMeta"], "readwrite");
   transaction.objectStore("cache").clear();
   transaction.objectStore("pendingTransactions").clear();
+  transaction.objectStore("syncMeta").clear();
   await transactionDone(transaction);
 }
 
