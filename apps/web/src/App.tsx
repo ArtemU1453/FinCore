@@ -381,7 +381,9 @@ export default function App() {
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 409 && selectedReceiptId) {
         try {
-          await refreshReceiptList();
+          const refreshed = await refreshReceiptList();
+          const latestReceipt = refreshed.find((receipt) => receipt.id === selectedReceiptId);
+          if (latestReceipt) handleSelectReceipt(latestReceipt);
           setReviewedReceiptId(null);
         } catch {
           // Preserve the original conflict message if the refresh also fails.
