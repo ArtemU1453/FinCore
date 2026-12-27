@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Receipt, type ReceiptItemPayload, type ReceiptItemUpdatePayload, type ReceiptUpdatePayload, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Receipt, type ReceiptItem, type ReceiptItemPayload, type ReceiptItemUpdatePayload, type ReceiptUpdatePayload, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -1630,5 +1630,107 @@ function TransactionList({
         );
       })}
     </div>
+  );
+}
+
+
+function ReceiptItemEditor({
+  item,
+  categories,
+  currency,
+  minorUnits,
+  busy,
+  onSave,
+  onDelete,
+}: {
+  item: ReceiptItem;
+  categories: Category[];
+  currency: string;
+  minorUnits: number;
+  busy: boolean;
+  onSave: (itemId: string, payload: ReceiptItemUpdatePayload) => void;
+  onDelete: (itemId: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(item.name);
+  const [quantity, setQuantity] = useState(String(item.quantity));
+  const [unit, setUnit] = useState(item.unit ?? "");
+  const [unitPrice, setUnitPrice] = useState(
+    item.unit_price_minor === null ? "" : amountInputFromMinor(item.unit_price_minor, minorUnits),
+  );
+  const [discount, setDiscount] = useState(amountInputFromMinor(item.discount_minor, minorUnits));
+  const [total, setTotal] = useState(
+    item.total_minor === null ? "" : amountInputFromMinor(item.total_minor, minorUnits),
+  );
+  const [categoryId, setCategoryId] = useState(item.category_id ?? "");
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onSave(item.id, {
+      name: name.trim(),
+      quantity,
+      unit: unit.trim() || null,
+      unit_price_minor: unitPrice.trim() ? parseAmount(unitPrice, minorUnits) : null,
+      discount_minor: parseAmount(discount || "0", minorUnits),
+      total_minor: parseAmount(total, minorUnits),
+      category_id: categoryId || null,
+    });
+    setEditing(false);
+  }
+
+  if (!editing) {
+    const categoryName = categories.find((category) => category.id === item.category_id)?.name ?? "Категория не выбрана";
+    return (
+      <article className="receipt-item-row">
+        <div className="receipt-item-main">
+          <strong>{item.name}</strong>
+          <span>{item.quantity} {item.unit ?? ""} · {categoryName}</span>
+        </div>
+        <strong className="receipt-item-total">
+          {item.total_minor === null ? "—" : <CurrencyAmount amountMinor={item.total_minor} currency={currency} minorUnits={minorUnits} />}
+        </strong>
+        <div className="receipt-item-actions">
+          <button className="text-button" type="button" onClick={() => setEditing(true)} disabled={busy}>Изменить</button>
+          <button className="text-button danger-text" type="button" onClick={() => onDelete(item.id)} disabled={busy}>Удалить</button>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <form className="receipt-item-edit" onSubmit={save}>
+      <label>Название
+        <input value={name} onChange={(event) => setName(event.target.value)} required />
+      </label>
+      <div className="receipt-item-edit-grid">
+        <label>Количество
+          <input value={quantity} onChange={(event) => setQuantity(event.target.value)} inputMode="decimal" required />
+        </label>
+        <label>Ед.
+          <input value={unit} onChange={(event) => setUnit(event.target.value)} />
+        </label>
+        <label>Цена за ед.
+          <input value={unitPrice} onChange={(event) => setUnitPrice(event.target.value)} inputMode="decimal" />
+        </label>
+        <label>Скидка
+          <input value={discount} onChange={(event) => setDiscount(event.target.value)} inputMode="decimal" />
+        </label>
+        <label>Итого
+          <input value={total} onChange={(event) => setTotal(event.target.value)} inputMode="decimal" required />
+        </label>
+        <label>Категория
+          <select value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required>
+            <option value="">Выберите</option>
+            {categories.filter((category) => category.category_type === "expense").map((category) => (
+              <option key={category.id} value={category.id}>{category.name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="receipt-item-actions">
+        <button className="primary-button" type="submit" disabled={busy}>Сохранить</button>
+        <button className="text-button" type="button" onClick={() => setEditing(false)}>Отмена</button>
+      </div>
+    </form>
   );
 }
