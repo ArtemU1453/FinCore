@@ -141,7 +141,7 @@ export default function App() {
     0,
   );
   const unconvertedAccounts = accounts.filter(
-    (account) => account.balance_byn_minor === null,
+    (account) => account.balance_byn_minor === null || account.balance_byn_minor === undefined,
   ).length;
 
   async function loadDashboard() {
@@ -655,13 +655,13 @@ export default function App() {
                       <strong className="account-balance">
                         <CurrencyAmount amountMinor={account.balance_minor} currency={account.currency_code} minorUnits={currencyFor(account.currency_code)?.minor_units ?? 2} />
                       </strong>
-                      {account.currency_code !== "BYN" && account.balance_byn_minor !== null && (
+                      {account.currency_code !== "BYN" && account.balance_byn_minor !== null && account.balance_byn_minor !== undefined && (
                         <span className="account-equivalent">
                           ≈ <CurrencyAmount amountMinor={account.balance_byn_minor} currency="BYN" minorUnits={2} />
                           {account.balance_byn_rate_date && <small> · курс {dateLabel(account.balance_byn_rate_date)}</small>}
                         </span>
                       )}
-                      {account.currency_code !== "BYN" && account.balance_byn_minor === null && (
+                      {account.currency_code !== "BYN" && (account.balance_byn_minor === null || account.balance_byn_minor === undefined) && (
                         <span className="account-equivalent account-rate-missing">Нет курса для пересчёта</span>
                       )}
                     </div>
