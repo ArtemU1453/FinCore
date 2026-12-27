@@ -144,6 +144,11 @@ class TransactionRead(BaseModel):
     time_zone: str
     description: str | None
     movements: list[MovementRead]
+    exchange_source_amount_minor: int | None = None
+    exchange_target_amount_minor: int | None = None
+    exchange_rate: Decimal | None = None
+    exchange_fee_minor: int = 0
+    exchange_fee_currency_code: str | None = None
 
 
 
