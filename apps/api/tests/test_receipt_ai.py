@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from app.services.receipt_ai import RECEIPT_SCHEMA, _prepare_image
 
 
