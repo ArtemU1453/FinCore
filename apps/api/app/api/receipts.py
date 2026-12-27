@@ -20,7 +20,7 @@ from app.api.schemas import (
     ReceiptItemUpdate,
     ReceiptRead,
 )
-from app.models.ledger import Account, AccountMovement, Category, CategoryAllocation, Currency, Transaction
+from app.models.ledger import (\n    Account,\n    AccountMovement,\n    Category,\n    CategoryAllocation,\n    Currency,\n    Transaction,\n)
 from app.models.receipts import Attachment, Receipt, ReceiptItem
 from app.services.attachment_storage import get_attachment_storage
 
@@ -81,7 +81,7 @@ async def upload_attachment(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    content = await file.read(MAX_ATTACHMENT_BYTES + 1)
+    content = await file.read(MAX_ATTACHMENT_BYTES + 1)\n    await file.close()
     if not content:
         raise HTTPException(status_code=422, detail="Файл пуст.")
     if len(content) > MAX_ATTACHMENT_BYTES:
@@ -95,7 +95,7 @@ async def upload_attachment(
         .order_by(Attachment.created_at)
         .limit(1)
     )
-    file_name = PurePath((file.filename or "receipt").replace("\\\\", "/")).name[:255]
+    original_name = PurePath((file.filename or "receipt").replace("\\\\", "/")).stem\n    file_name = f"{original_name[:220]}.{extension}"
     storage_key = duplicate.storage_key if duplicate else f"{uuid4().hex}.{extension}"
 
     if duplicate is None:
