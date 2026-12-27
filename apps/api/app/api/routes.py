@@ -434,6 +434,11 @@ def export_json(db: Session = Depends(get_db)) -> Response:
                 "created_at": item.created_at.isoformat(),
                 "posted_at": item.posted_at.isoformat() if item.posted_at else None,
                 "version": item.version,
+                "exchange_source_amount_minor": item.exchange_source_amount_minor,
+                "exchange_target_amount_minor": item.exchange_target_amount_minor,
+                "exchange_rate": str(item.exchange_rate) if item.exchange_rate is not None else None,
+                "exchange_fee_minor": item.exchange_fee_minor,
+                "exchange_fee_currency_code": item.exchange_fee_currency_code,
                 "movements": [
                     {
                         "id": str(movement.id),
@@ -499,6 +504,11 @@ def export_transactions_csv(db: Session = Depends(get_db)) -> Response:
             "source",
             "movements_json",
             "allocations_json",
+            "exchange_source_amount_minor",
+            "exchange_target_amount_minor",
+            "exchange_rate",
+            "exchange_fee_minor",
+            "exchange_fee_currency_code",
         ]
     )
     for item in transactions:
@@ -533,6 +543,11 @@ def export_transactions_csv(db: Session = Depends(get_db)) -> Response:
                 item.source,
                 json.dumps(movements, ensure_ascii=False, separators=(",", ":")),
                 json.dumps(allocations, ensure_ascii=False, separators=(",", ":")),
+                item.exchange_source_amount_minor or "",
+                item.exchange_target_amount_minor or "",
+                str(item.exchange_rate) if item.exchange_rate is not None else "",
+                item.exchange_fee_minor,
+                item.exchange_fee_currency_code or "",
             ]
         )
 
