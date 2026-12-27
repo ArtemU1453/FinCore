@@ -1,4 +1,4 @@
-import type { Account, Category, Currency, Transaction } from "./api";
+import type { Account, Category, Currency, ExchangeRate, Transaction } from "./api";
 
 export type TransactionPayload = {
   transaction_type: "income" | "expense" | "transfer";
@@ -26,6 +26,7 @@ type CacheMap = {
   currencies: Currency[];
   categories: Category[];
   transactions: Transaction[];
+  exchangeRates: ExchangeRate[];
 };
 
 type CacheRecord = {
