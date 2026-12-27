@@ -2,8 +2,9 @@ import csv
 import hashlib
 import io
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from sqlalchemy import func, select
@@ -17,6 +18,9 @@ from app.api.schemas import (
     AccountRead,
     CategoryCreate,
     CategoryRead,
+    ExchangeRateOverrideCreate,
+    ExchangeRateRead,
+    ExchangeRateSyncResult,
     TransactionCreate,
     TransactionRead,
 )
@@ -31,6 +35,7 @@ from app.models.ledger import (
     Transaction,
 )
 from app.models.sync import IdempotencyRecord
+from app.services.exchange_rates import NBRBRateProviderError, sync_nbrb_rates
 
 router = APIRouter(
     prefix="/api/v1",
@@ -65,6 +70,106 @@ def list_currencies(db: Session = Depends(get_db)) -> list[dict[str, object]]:
         }
         for currency in currencies
     ]
+
+
+def _exchange_rate_payload(item: ExchangeRate) -> dict[str, object]:
+    return {
+        "id": item.id,
+        "base_currency": item.base_currency,
+        "quote_currency": item.quote_currency,
+        "rate": format(item.rate, "f"),
+        "rate_date": item.rate_date,
+        "source": item.source,
+        "is_manual_override": item.is_manual_override,
+        "note": item.note,
+        "created_at": item.created_at,
+    }
+
+
+@router.get("/exchange-rates", response_model=list[ExchangeRateRead])
+def list_exchange_rates(
+    as_of: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[dict[str, object]]:
+    effective_date = as_of or datetime.now(ZoneInfo("Europe/Minsk")).date()
+    end_exclusive = datetime.combine(
+        effective_date + timedelta(days=1),
+        time.min,
+        tzinfo=timezone.utc,
+    )
+    items = db.scalars(
+        select(ExchangeRate)
+        .where(
+            ExchangeRate.quote_currency == "BYN",
+            ExchangeRate.rate_date < end_exclusive,
+        )
+        .order_by(
+            ExchangeRate.base_currency,
+            ExchangeRate.rate_date.desc(),
+            ExchangeRate.is_manual_override.desc(),
+            ExchangeRate.created_at.desc(),
+        )
+    ).all()
+
+    latest_by_currency: dict[str, ExchangeRate] = {}
+    for item in items:
+        latest_by_currency.setdefault(item.base_currency, item)
+    return [
+        _exchange_rate_payload(item)
+        for _, item in sorted(latest_by_currency.items())
+    ]
+
+
+@router.post(
+    "/exchange-rates/sync",
+    response_model=ExchangeRateSyncResult,
+)
+def sync_exchange_rates(db: Session = Depends(get_db)) -> dict[str, object]:
+    try:
+        summary = sync_nbrb_rates(db)
+    except NBRBRateProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "provider": "NBRB",
+        "received": summary.received,
+        "inserted": summary.inserted,
+        "updated": summary.updated,
+        "skipped": summary.skipped,
+        "latest_rate_date": summary.latest_rate_date,
+    }
+
+
+@router.post(
+    "/exchange-rates/overrides",
+    response_model=ExchangeRateRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_exchange_rate_override(
+    payload: ExchangeRateOverrideCreate,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    if payload.base_currency == "BYN":
+        raise HTTPException(
+            status_code=422,
+            detail="Для базовой валюты BYN ручной курс не требуется.",
+        )
+    currency = db.get(Currency, payload.base_currency)
+    if currency is None or not currency.is_active:
+        raise HTTPException(status_code=422, detail="Неизвестная или отключённая валюта.")
+
+    item = ExchangeRate(
+        base_currency=payload.base_currency,
+        quote_currency="BYN",
+        rate=payload.rate,
+        rate_date=datetime.combine(payload.rate_date, time.min, tzinfo=timezone.utc),
+        source="manual",
+        is_manual_override=True,
+        note=payload.note.strip() or None if payload.note else None,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return _exchange_rate_payload(item)
 
 
 @router.get("/categories", response_model=list[CategoryRead])
