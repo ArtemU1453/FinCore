@@ -1,9 +1,7 @@
 import base64
 import os
 from datetime import date, datetime, timezone
-from uuid import uuid4
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
