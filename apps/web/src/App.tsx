@@ -1056,6 +1056,11 @@ function TransactionList({
                     minorUnits={targetCurrency?.minor_units ?? 2}
                   />
                 </strong>
+                {transaction.exchange_rate != null && (
+                  <small>
+                    Курс: 1 {movement?.currency_code ?? ""} = {rateLabel(String(transaction.exchange_rate))} {targetMovement?.currency_code ?? ""}
+                  </small>
+                )}
                 {(transaction.exchange_fee_minor ?? 0) > 0 && (
                   <small>
                     Комиссия: <CurrencyAmount
