@@ -1,6 +1,7 @@
 import base64
 import os
 from datetime import date, datetime, timezone
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -217,7 +218,7 @@ def test_confirm_creates_one_movement_and_item_level_allocations(tmp_path, monke
     from app.models.ledger import CategoryAllocation, Transaction
 
     with TestingSessionLocal() as db:
-        transaction = db.get(Transaction, confirmed.json()["transaction_id"])
+        transaction = db.get(Transaction, UUID(confirmed.json()["transaction_id"]))
         allocations = db.query(CategoryAllocation).filter_by(transaction_id=transaction.id).all()
         assert len(allocations) == 2
         assert sum(item.amount_minor for item in allocations) == 5_000
