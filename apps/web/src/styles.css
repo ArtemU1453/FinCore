@@ -623,3 +623,19 @@ select { appearance: auto; }
 }
 .account-equivalent small { font-size: 10px; }
 .account-rate-missing { color: #a17b36; }
+
+
+.exchange-transaction-amount {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.exchange-transaction-amount strong { white-space: nowrap; }
+.exchange-transaction-amount small {
+  color: var(--muted, #777f73);
+  font-size: 10px;
+  white-space: nowrap;
+}
