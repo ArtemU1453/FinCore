@@ -95,6 +95,8 @@ def record_sync_changes(session: Session, _flush_context: object, _instances: ob
             operation = "delete"
         elif item in session.new:
             operation = "upsert"
+            if hasattr(item, "version") and item.version is None:
+                item.version = 1
         elif session.is_modified(item, include_collections=False):
             operation = "upsert"
             if hasattr(item, "version"):
