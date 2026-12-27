@@ -86,7 +86,7 @@ def import_s3_attachments(client, bucket: str, directory: Path) -> int:
     """Upload a validated archive directory without deleting existing bucket data."""
     count = 0
     for path in sorted(directory.iterdir()):
-        if not path.is_file() or not STORAGE_KEY_PATTERN.fullmatch(path.name):
+        if path.is_symlink() or not path.is_file() or not STORAGE_KEY_PATTERN.fullmatch(path.name):
             raise RuntimeError(f"Unexpected entry in receipt archive: {path.name}")
 
         digest = hashlib.sha256()
