@@ -2,8 +2,8 @@ from fastapi import FastAPI
 
 from app.api.auth import router as auth_router
 from app.api.passkeys import router as passkeys_router
-from app.api.routes import router as finance_router
 from app.api.receipts import router as receipts_router
+from app.api.routes import router as finance_router
 
 app = FastAPI(
     title="FinCore API",
