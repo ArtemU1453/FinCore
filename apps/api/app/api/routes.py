@@ -1347,8 +1347,8 @@ def _validate_receipt_item_category(db: Session, category_id: UUID | None) -> No
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_receipt(
+    response: Response,
     file: UploadFile = File(...),
-    response: Response = None,
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     data = await file.read(MAX_RECEIPT_UPLOAD_BYTES + 1)
@@ -1370,7 +1370,11 @@ async def upload_receipt(
         select(Attachment).where(Attachment.sha256 == digest)
     )
     if existing_attachment is not None:
-        existing_receipt = _load_receipt(db, existing_attachment.receipt.id) if existing_attachment.receipt else None
+        existing_receipt = (
+            _load_receipt(db, existing_attachment.receipt.id)
+            if existing_attachment.receipt
+            else None
+        )
         if existing_receipt is None:
             raise HTTPException(status_code=409, detail="Файл уже загружен без записи чека.")
         if response is not None:
@@ -1563,7 +1567,11 @@ def update_receipt_item(
     "/receipts/{receipt_id}/items/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
-def delete_receipt_item(receipt_id: UUID, item_id: UUID, db: Session = Depends(get_db)) -> Response:
+def delete_receipt_item(
+    receipt_id: UUID,
+    item_id: UUID,
+    db: Session = Depends(get_db),
+) -> Response:
     receipt = _load_receipt(db, receipt_id)
     if receipt is None:
         raise HTTPException(status_code=404, detail="Чек не найден.")
