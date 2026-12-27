@@ -639,3 +639,104 @@ select { appearance: auto; }
   font-size: 10px;
   white-space: nowrap;
 }
+
+
+.budget-list {
+  display: grid;
+  gap: 14px;
+}
+.budget-card {
+  display: grid;
+  gap: 12px;
+}
+.budget-card h3 { margin: 0; }
+.budget-summary-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.budget-summary-values > div {
+  display: grid;
+  gap: 4px;
+  min-width: 90px;
+}
+.budget-summary-values span,
+.budget-category-line span {
+  color: var(--muted, #777f73);
+  font-size: 11px;
+}
+.budget-summary-values strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.budget-over-limit { color: #b35d4c; }
+.budget-progress {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e8ece3;
+}
+.budget-progress span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #9acb73;
+  transition: width 180ms ease-out;
+}
+.budget-warning {
+  margin: 0;
+  color: #9a7131;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.budget-category-lines {
+  display: grid;
+  gap: 0;
+  border-top: 1px solid var(--border, #e8ebe5);
+}
+.budget-category-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border, #e8ebe5);
+}
+.budget-category-line > div:first-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.budget-category-line strong { font-size: 12px; }
+.budget-category-amounts {
+  display: flex;
+  gap: 5px;
+  flex: 0 0 auto;
+  align-items: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.budget-line-editor-group {
+  display: grid;
+  gap: 10px;
+}
+.budget-line-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 0.7fr) 36px;
+  gap: 8px;
+  align-items: center;
+}
+.budget-line-editor select,
+.budget-line-editor input {
+  min-width: 0;
+}
+.remove-budget-line {
+  width: 36px;
+  height: 40px;
+  font-size: 18px;
+}
+@media (max-width: 520px) {
+  .budget-summary-values { gap: 12px; }
+  .budget-category-line { align-items: flex-start; }
+  .budget-category-amounts { font-size: 11px; }
+}
