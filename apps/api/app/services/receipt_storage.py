@@ -15,7 +15,7 @@ _CONTENT_TYPES = {
     "image/webp": ".webp",
     "image/heic": ".heic",
 }
-_STORAGE_KEY_PATTERN = re.compile(r"[0-9a-f]{32}\.(pdf|jpg|png|webp|heic)")
+_STORAGE_KEY_PATTERN = re.compile(r"[0-9a-f]{32}\\.(pdf|jpg|png|webp|heic)")
 
 
 class ReceiptStorage(Protocol):
@@ -115,9 +115,9 @@ def _storage() -> ReceiptStorage:
 def detect_receipt_content_type(data: bytes) -> str | None:
     if data.startswith(b"%PDF-"):
         return "application/pdf"
-    if data.startswith(b"\xff\xd8\xff"):
+    if data.startswith(b"\\xff\\xd8\\xff"):
         return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+    if data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
         return "image/png"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
@@ -129,8 +129,8 @@ def detect_receipt_content_type(data: bytes) -> str | None:
 
 
 def normalize_original_filename(filename: str | None) -> str:
-    candidate = (filename or "receipt").replace("\\", "/").split("/")[-1]
-    candidate = re.sub(r"[\x00-\x1f\x7f]", "", candidate).strip()
+    candidate = (filename or "receipt").replace("\\\\", "/").split("/")[-1]
+    candidate = re.sub(r"[\\x00-\\x1f\\x7f]", "", candidate).strip()
     if candidate in {".", ".."}:
         candidate = "receipt"
     return candidate[:255] or "receipt"
