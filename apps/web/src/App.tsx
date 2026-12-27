@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
+import { api, ApiError, type Account, type Analytics, type AuthStatus, type Budget, type BudgetCreatePayload, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Receipt, type ReceiptItemPayload, type ReceiptItemUpdatePayload, type ReceiptUpdatePayload, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -14,7 +14,7 @@ import {
 } from "./localStore";
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
-type View = "overview" | "transactions" | "budgets" | "analytics" | "settings";
+type View = "overview" | "transactions" | "budgets" | "analytics" | "receipts" | "settings";
 type TransactionType = "income" | "expense" | "transfer" | "exchange";
 
 type BudgetLineDraft = { categoryId: string; amount: string };
@@ -65,6 +65,16 @@ function dateInTimeZone(timeZone: string, now = new Date()): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+function toLocalDateTimeInput(value: string): string {
+  const date = new Date(value);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+function amountInputFromMinor(amountMinor: number, minorUnits: number): string {
+  return (amountMinor / 10 ** minorUnits).toFixed(minorUnits);
+}
+
 function monthRange(value: string): { start: string; end: string } {
   const [year, month] = value.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -113,6 +123,20 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [selectedReceiptId, setSelectedReceiptId] = useState<string | null>(null);
+  const [receiptMerchant, setReceiptMerchant] = useState("");
+  const [receiptDate, setReceiptDate] = useState(() => toLocalDateTimeInput(new Date().toISOString()));
+  const [receiptCurrency, setReceiptCurrency] = useState("BYN");
+  const [receiptTotal, setReceiptTotal] = useState("");
+  const [receiptAccountId, setReceiptAccountId] = useState("");
+  const [receiptItemName, setReceiptItemName] = useState("");
+  const [receiptItemQuantity, setReceiptItemQuantity] = useState("1");
+  const [receiptItemUnit, setReceiptItemUnit] = useState("");
+  const [receiptItemPrice, setReceiptItemPrice] = useState("");
+  const [receiptItemDiscount, setReceiptItemDiscount] = useState("0");
+  const [receiptItemTotal, setReceiptItemTotal] = useState("");
+  const [receiptItemCategoryId, setReceiptItemCategoryId] = useState("");
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [analyticsFrom, setAnalyticsFrom] = useState(() => `${dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone).slice(0, 4)}-01-01`);
   const [analyticsTo, setAnalyticsTo] = useState(() => dateInTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone));
@@ -178,7 +202,7 @@ export default function App() {
 
   async function loadDashboard() {
     try {
-      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics] =
+      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates, nextBudgets, nextAnalytics, nextReceipts] =
         await Promise.all([
           api.accounts(),
           api.currencies(),
@@ -188,6 +212,7 @@ export default function App() {
           api.exchangeRates(),
           api.budgets(),
           api.analytics(analyticsFrom, analyticsTo, analyticsCurrency),
+          api.receipts(),
         ]);
       setAccounts(nextAccounts);
       setCurrencies(nextCurrencies);
@@ -195,6 +220,7 @@ export default function App() {
       setTransactions(nextTransactions);
       setExchangeRates(nextExchangeRates);
       setBudgets(nextBudgets);
+      setReceipts(nextReceipts);
       setAnalytics(nextAnalytics);
       setPasskeys(nextPasskeys);
       await Promise.all([
@@ -205,6 +231,7 @@ export default function App() {
         setCache("exchangeRates", nextExchangeRates),
         setCache("budgets", nextBudgets),
         setCache("analytics", nextAnalytics),
+        setCache("receipts", nextReceipts),
       ]);
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
@@ -214,7 +241,7 @@ export default function App() {
         await clearCache();
         throw reason;
       }
-      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets, cachedAnalytics] =
+      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates, cachedBudgets, cachedAnalytics, cachedReceipts] =
         await Promise.all([
           getCache("accounts"),
           getCache("currencies"),
@@ -223,6 +250,7 @@ export default function App() {
           getCache("exchangeRates"),
           getCache("budgets"),
           getCache("analytics"),
+          getCache("receipts"),
         ]);
       if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
         throw reason;
@@ -233,6 +261,7 @@ export default function App() {
       setTransactions(cachedTransactions);
       setExchangeRates(cachedExchangeRates ?? []);
       setBudgets(cachedBudgets ?? []);
+      setReceipts(cachedReceipts ?? []);
       setAnalytics(cachedAnalytics);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
@@ -470,6 +499,8 @@ export default function App() {
       setTransactions([]);
       setExchangeRates([]);
       setBudgets([]);
+      setReceipts([]);
+      setSelectedReceiptId(null);
       setAnalytics(null);
       setPasskeys([]);
       setPassword("");
