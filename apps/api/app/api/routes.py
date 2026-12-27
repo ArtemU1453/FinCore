@@ -2,6 +2,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import tempfile
 import zipfile
 from collections import defaultdict
@@ -68,6 +69,11 @@ from app.services.exchange_rates import (
     NBRBRateProviderError,
     get_effective_rate,
     sync_nbrb_rates,
+)
+from app.services.receipt_ai import (
+    ReceiptAIError,
+    ReceiptAIUnavailable,
+    analyze_receipt,
 )
 from app.services.receipt_storage import (
     MAX_RECEIPT_UPLOAD_BYTES,
@@ -1534,6 +1540,257 @@ async def upload_receipt(
 
     loaded_receipt = _load_receipt(db, receipt.id)
     return _receipt_payload(db, loaded_receipt)
+
+
+def _receipt_amount_minor(value: object, minor_units: int) -> int | None:
+    if value is None:
+        return None
+    amount = Decimal(str(value))
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Invalid monetary amount from receipt analysis.")
+    return int(
+        (amount * (Decimal(10) ** minor_units)).quantize(
+            Decimal("1"),
+            rounding=ROUND_HALF_UP,
+        )
+    )
+
+
+@router.post("/receipts/{receipt_id}/analyze", response_model=ReceiptRead)
+def analyze_uploaded_receipt(
+    receipt_id: UUID,
+    force: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    receipt = _load_receipt(db, receipt_id)
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="Чек не найден.")
+    if receipt.status in {"confirmed", "rejected"}:
+        raise HTTPException(status_code=409, detail="Закрытый чек нельзя распознавать повторно.")
+    if receipt.ocr_status == "pending":
+        raise HTTPException(status_code=409, detail="Распознавание этого чека уже выполняется.")
+    if receipt.ocr_status == "completed" and not force:
+        return _receipt_payload(db, receipt)
+
+    attachment = receipt.attachment or db.get(Attachment, receipt.attachment_id)
+    if attachment is None:
+        raise HTTPException(status_code=404, detail="Файл чека не найден.")
+    try:
+        file_data = read_receipt_file(attachment.storage_key)
+    except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Оригинал чека недоступен.") from exc
+
+    receipt.ocr_status = "pending"
+    receipt.ocr_provider = "openai"
+    receipt.ocr_error = None
+    db.commit()
+
+    categories = db.scalars(
+        select(Category)
+        .where(Category.is_active.is_(True), Category.category_type == "expense")
+        .order_by(Category.name)
+    ).all()
+    category_rows = [{"id": str(item.id), "name": item.name} for item in categories]
+    category_ids = {item.id for item in categories}
+
+    try:
+        result = analyze_receipt(file_data, attachment.content_type, category_rows)
+        extracted = result.data
+        warnings = [str(value)[:240] for value in extracted.get("warnings", [])[:20]]
+        timezone_name = os.getenv("FINCORE_DEFAULT_TIME_ZONE", "Europe/Minsk").strip()
+        try:
+            receipt_zone = ZoneInfo(timezone_name)
+        except (ValueError, KeyError) as exc:
+            raise ReceiptAIError("FINCORE_DEFAULT_TIME_ZONE содержит неверный часовой пояс.") from exc
+
+        currency_code = extracted.get("currency_code")
+        currency = None
+        if isinstance(currency_code, str):
+            currency_code = currency_code.strip().upper()
+            candidate = db.get(Currency, currency_code)
+            if candidate is not None and candidate.is_active:
+                currency = candidate
+            else:
+                warnings.append("Валюта не распознана или отсутствует в справочнике FinCore.")
+        else:
+            warnings.append("Не удалось определить валюту чека.")
+
+        purchase_date = None
+        purchased_at = None
+        date_value = extracted.get("purchase_date")
+        if date_value:
+            try:
+                purchase_date = date.fromisoformat(str(date_value))
+            except ValueError:
+                warnings.append("Дата покупки распознана некорректно.")
+        time_value = extracted.get("purchase_time")
+        if purchase_date is not None and time_value:
+            try:
+                purchase_time = time.fromisoformat(str(time_value))
+                purchased_at = datetime.combine(
+                    purchase_date,
+                    purchase_time,
+                    tzinfo=receipt_zone,
+                )
+            except ValueError:
+                warnings.append("Время покупки распознано некорректно.")
+        elif purchase_date is not None:
+            warnings.append("Время покупки не указано. Заполните его перед проведением чека.")
+
+        try:
+            total_minor = (
+                _receipt_amount_minor(extracted.get("total"), currency.minor_units)
+                if currency is not None
+                else None
+            )
+        except (ValueError, ArithmeticError):
+            total_minor = None
+            warnings.append("Не удалось безопасно преобразовать итоговую сумму чека.")
+
+        receipt.merchant_name = (
+            str(extracted["merchant_name"]).strip()[:160]
+            if extracted.get("merchant_name")
+            else None
+        )
+        receipt.local_date = purchase_date
+        receipt.purchased_at = purchased_at
+        receipt.time_zone = timezone_name
+        receipt.currency_code = currency.code if currency is not None else None
+        receipt.total_minor = total_minor
+
+        receipt.items.clear()
+        item_totals: list[int] = []
+        line_math_mismatches: list[int] = []
+        for position, raw_item in enumerate(extracted.get("items", [])):
+            name = str(raw_item.get("name", "")).strip()[:240]
+            if not name:
+                warnings.append(f"Позиция {position + 1}: отсутствует название.")
+                continue
+            try:
+                quantity = Decimal(str(raw_item.get("quantity", "1")))
+                if not quantity.is_finite() or quantity <= 0:
+                    raise ValueError
+            except (ValueError, ArithmeticError):
+                quantity = Decimal("1")
+                warnings.append(f"Позиция {position + 1}: количество требует проверки.")
+
+            unit_price_minor = discount_minor = line_total_minor = None
+            if currency is not None:
+                try:
+                    unit_price_minor = _receipt_amount_minor(
+                        raw_item.get("unit_price"), currency.minor_units
+                    )
+                    discount_minor = _receipt_amount_minor(
+                        raw_item.get("discount") or "0", currency.minor_units
+                    )
+                    line_total_minor = _receipt_amount_minor(
+                        raw_item.get("total"), currency.minor_units
+                    )
+                except (ValueError, ArithmeticError):
+                    warnings.append(f"Позиция {position + 1}: сумма требует ручной проверки.")
+                if discount_minor is None:
+                    discount_minor = 0
+
+            category_id = None
+            raw_category_id = raw_item.get("category_id")
+            if raw_category_id:
+                try:
+                    candidate_id = UUID(str(raw_category_id))
+                    if candidate_id in category_ids:
+                        category_id = candidate_id
+                    else:
+                        warnings.append(
+                            f"Позиция {position + 1}: категория не подтверждена справочником."
+                        )
+                except ValueError:
+                    warnings.append(f"Позиция {position + 1}: категория не распознана.")
+
+            confidence = Decimal(str(raw_item.get("confidence", 0)))
+            if not confidence.is_finite() or confidence < 0 or confidence > 1:
+                confidence = None
+                warnings.append(f"Позиция {position + 1}: оценка уверенности некорректна.")
+
+            if line_total_minor is not None:
+                item_totals.append(line_total_minor)
+                if unit_price_minor is not None and discount_minor is not None:
+                    expected = (
+                        quantity * Decimal(unit_price_minor) - Decimal(discount_minor)
+                    ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                    if abs(expected - Decimal(line_total_minor)) > 1:
+                        line_math_mismatches.append(position)
+
+            receipt.items.append(
+                ReceiptItem(
+                    position=position,
+                    name=name,
+                    quantity=quantity,
+                    unit=(str(raw_item["unit"]).strip()[:32] if raw_item.get("unit") else None),
+                    unit_price_minor=unit_price_minor,
+                    discount_minor=discount_minor if discount_minor is not None else 0,
+                    total_minor=line_total_minor,
+                    category_id=category_id,
+                    confidence=confidence,
+                )
+            )
+
+        all_item_totals_present = (
+            len(item_totals) == len(receipt.items) and bool(receipt.items)
+        )
+        item_sum_minor = sum(item_totals) if all_item_totals_present else None
+        totals_match = (
+            total_minor is not None
+            and item_sum_minor is not None
+            and item_sum_minor == total_minor
+        )
+        if total_minor is None:
+            warnings.append("Итог чека не определён. Проверьте его вручную.")
+        if not receipt.items:
+            warnings.append("Товарные позиции не распознаны.")
+        if not totals_match:
+            warnings.append("Сумма позиций не совпадает с итогом чека или содержит пропуски.")
+        if line_math_mismatches:
+            warnings.append("В отдельных позициях цена, количество и скидка не сходятся.")
+
+        receipt.ai_model = result.model
+        receipt.analyzed_at = datetime.now(timezone.utc)
+        receipt.recognition_data = {
+            "warnings": warnings[:30],
+            "totals_match": totals_match,
+            "item_sum_minor": item_sum_minor,
+            "extracted_total_minor": total_minor,
+            "line_math_mismatch_positions": line_math_mismatches,
+            "response_id": result.response_id,
+            "review_required": True,
+        }
+        receipt.ocr_status = "completed"
+        receipt.ocr_error = None
+        receipt.status = "needs_review"
+        receipt.version += 1
+        db.commit()
+    except ReceiptAIUnavailable as exc:
+        db.rollback()
+        failed_receipt = _load_receipt(db, receipt_id)
+        failed_receipt.ocr_status = "unavailable"
+        failed_receipt.ocr_error = str(exc)
+        db.commit()
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ReceiptAIError as exc:
+        db.rollback()
+        failed_receipt = _load_receipt(db, receipt_id)
+        failed_receipt.ocr_status = "failed"
+        failed_receipt.ocr_error = str(exc)
+        db.commit()
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception:
+        db.rollback()
+        failed_receipt = _load_receipt(db, receipt_id)
+        if failed_receipt is not None:
+            failed_receipt.ocr_status = "failed"
+            failed_receipt.ocr_error = "Не удалось обработать результат распознавания."
+            db.commit()
+        raise
+
+    return _receipt_payload(db, _load_receipt(db, receipt_id))
 
 
 @router.get("/receipts", response_model=list[ReceiptRead])
