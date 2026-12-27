@@ -241,7 +241,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  analytics: (fromDate: string, toDate: string, currencyCode = "BYN") =>\n    request<AnalyticsReport>(`/analytics?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}&currency_code=${encodeURIComponent(currencyCode)}`),\n  budgets: () => request<Budget[]>("/budgets"),
+  analytics: (fromDate: string, toDate: string, currencyCode = "BYN") =>
+    request<AnalyticsReport>(`/analytics?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}&currency_code=${encodeURIComponent(currencyCode)}`),
+  budgets: () => request<Budget[]>("/budgets"),
   createBudget: (payload: BudgetCreatePayload) =>
     request<Budget>("/budgets", { method: "POST", body: JSON.stringify(payload) }),
   archiveBudget: (budgetId: string) =>
