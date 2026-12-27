@@ -26,6 +26,7 @@ from app.models.ledger import (
     CategoryAllocation,
     Currency,
     ExchangeRate,
+    Receipt,
     ReceiptItemCategoryRule,
 )
 from app.services.exchange_rates import get_effective_rate, sync_nbrb_rates
@@ -1160,6 +1161,10 @@ def test_receipt_review_confirms_itemized_expense_once(
         },
     )
     assert updated.status_code == 200
+    with TestingSessionLocal() as db:
+        saved_receipt = db.get(Receipt, UUID(receipt_id))
+        assert saved_receipt is not None
+        assert saved_receipt.version == 2
     first_item = client.post(
         f"/api/v1/receipts/{receipt_id}/items",
         json={
