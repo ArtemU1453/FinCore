@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.error import URLError
@@ -149,3 +149,64 @@ def sync_nbrb_rates(db: Session) -> RateSyncSummary:
         skipped=skipped,
         latest_rate_date=max((item.rate_date for item in rates), default=None),
     )
+
+
+def _find_pair_rate(
+    db: Session,
+    base_currency: str,
+    quote_currency: str,
+    on_date: date,
+) -> Decimal | None:
+    end_exclusive = datetime.combine(
+        on_date + timedelta(days=1),
+        time.min,
+        tzinfo=timezone.utc,
+    )
+    item = db.scalar(
+        select(ExchangeRate)
+        .where(
+            ExchangeRate.base_currency == base_currency,
+            ExchangeRate.quote_currency == quote_currency,
+            ExchangeRate.rate_date < end_exclusive,
+        )
+        .order_by(
+            ExchangeRate.rate_date.desc(),
+            ExchangeRate.is_manual_override.desc(),
+            ExchangeRate.created_at.desc(),
+        )
+        .limit(1)
+    )
+    return item.rate if item is not None else None
+
+
+def get_effective_rate(
+    db: Session,
+    base_currency: str,
+    quote_currency: str,
+    on_date: date,
+) -> Decimal | None:
+    """Return quote units per one base unit, using direct, inverse or BYN cross rates."""
+    base = base_currency.upper()
+    quote = quote_currency.upper()
+    if base == quote:
+        return Decimal("1")
+
+    direct = _find_pair_rate(db, base, quote, on_date)
+    if direct is not None:
+        return direct
+
+    inverse = _find_pair_rate(db, quote, base, on_date)
+    if inverse is not None and inverse != 0:
+        return Decimal("1") / inverse
+
+    if base == "BYN":
+        quote_to_byn = _find_pair_rate(db, quote, "BYN", on_date)
+        return Decimal("1") / quote_to_byn if quote_to_byn else None
+    if quote == "BYN":
+        return _find_pair_rate(db, base, "BYN", on_date)
+
+    base_to_byn = _find_pair_rate(db, base, "BYN", on_date)
+    quote_to_byn = _find_pair_rate(db, quote, "BYN", on_date)
+    if base_to_byn is None or quote_to_byn is None or quote_to_byn == 0:
+        return None
+    return base_to_byn / quote_to_byn
