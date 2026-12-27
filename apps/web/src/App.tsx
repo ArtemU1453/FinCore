@@ -109,7 +109,7 @@ export default function App() {
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [currencies, setCurrencies] = useState<Currency[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);\n  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [showBudgetForm, setShowBudgetForm] = useState(false);
@@ -153,7 +153,7 @@ export default function App() {
   const [description, setDescription] = useState("");
 
   const [showCategoryForm, setShowCategoryForm] = useState(false);
-  const [categoryName, setCategoryName] = useState("");
+  const [categoryName, setCategoryName] = useState("");\n  const [newCategoryType, setNewCategoryType] = useState<"income" | "expense">("expense");
 
   const passkeySupported = useMemo(() => supportsPasskeys(), []);
 
