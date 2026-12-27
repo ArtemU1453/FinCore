@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type Transaction } from "./api";
+import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type ExchangeRate, type Transaction } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -52,6 +52,21 @@ function localDateAndZone(now = new Date()): { localDate: string; timeZone: stri
   };
 }
 
+function dateInTimeZone(timeZone: string, now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function rateLabel(value: string): string {
+  return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 8 }).format(Number(value));
+}
+
 function dateLabel(value: string): string {
   return new Intl.DateTimeFormat("ru-RU", {
     day: "numeric",
@@ -83,6 +98,12 @@ export default function App() {
   const [currencies, setCurrencies] = useState<Currency[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>([]);
+  const [rateSyncMessage, setRateSyncMessage] = useState("");
+  const [rateCurrency, setRateCurrency] = useState("EUR");
+  const [rateValue, setRateValue] = useState("");
+  const [rateDate, setRateDate] = useState(() => dateInTimeZone("Europe/Minsk"));
+  const [rateNote, setRateNote] = useState("");
   const [passkeys, setPasskeys] = useState<Array<{
     credential_id: string;
     name: string;
@@ -121,24 +142,27 @@ export default function App() {
 
   async function loadDashboard() {
     try {
-      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys] =
+      const [nextAccounts, nextCurrencies, nextCategories, nextTransactions, nextPasskeys, nextExchangeRates] =
         await Promise.all([
           api.accounts(),
           api.currencies(),
           api.categories(),
           api.transactions(),
           api.passkeys(),
+          api.exchangeRates(),
         ]);
       setAccounts(nextAccounts);
       setCurrencies(nextCurrencies);
       setCategories(nextCategories);
       setTransactions(nextTransactions);
+      setExchangeRates(nextExchangeRates);
       setPasskeys(nextPasskeys);
       await Promise.all([
         setCache("accounts", nextAccounts),
         setCache("currencies", nextCurrencies),
         setCache("categories", nextCategories),
         setCache("transactions", nextTransactions),
+        setCache("exchangeRates", nextExchangeRates),
       ]);
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
@@ -148,12 +172,13 @@ export default function App() {
         await clearCache();
         throw reason;
       }
-      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions] =
+      const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions, cachedExchangeRates] =
         await Promise.all([
           getCache("accounts"),
           getCache("currencies"),
           getCache("categories"),
           getCache("transactions"),
+          getCache("exchangeRates"),
         ]);
       if (cachedAccounts === null || cachedCurrencies === null || cachedCategories === null || cachedTransactions === null) {
         throw reason;
@@ -162,6 +187,7 @@ export default function App() {
       setCurrencies(cachedCurrencies);
       setCategories(cachedCategories);
       setTransactions(cachedTransactions);
+      setExchangeRates(cachedExchangeRates ?? []);
       if (!accountId && cachedAccounts[0]) setAccountId(cachedAccounts[0].id);
       if (!accountCurrency && cachedCurrencies[0]) setAccountCurrency(cachedCurrencies[0].code);
     }
@@ -266,6 +292,41 @@ export default function App() {
     });
   }
 
+  function handleSyncRates() {
+    void runAction(async () => {
+      const summary = await api.syncExchangeRates();
+      const nextRates = await api.exchangeRates();
+      setExchangeRates(nextRates);
+      await setCache("exchangeRates", nextRates);
+      setRateSyncMessage(
+        `НБРБ: добавлено ${summary.inserted}, обновлено ${summary.updated}. Дата курса: ${summary.latest_rate_date ?? "нет данных"}.`,
+      );
+    });
+  }
+
+  function handleCreateRateOverride(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAction(async () => {
+      const normalizedRate = rateValue.trim().replace(",", ".");
+      if (!/^\\d+(?:\\.\\d{1,12})?$/.test(normalizedRate) || /^0(?:\\.0+)?$/.test(normalizedRate)) {
+        throw new Error("Введите положительный курс, например 3,750000.");
+      }
+      if (!rateDate) throw new Error("Укажите дату действия курса.");
+      await api.createExchangeRateOverride({
+        base_currency: rateCurrency,
+        rate: normalizedRate,
+        rate_date: rateDate,
+        note: rateNote.trim() || undefined,
+      });
+      const nextRates = await api.exchangeRates();
+      setExchangeRates(nextRates);
+      await setCache("exchangeRates", nextRates);
+      setRateValue("");
+      setRateNote("");
+      setRateSyncMessage(`Ручной курс ${rateCurrency}/BYN сохранён с ${dateLabel(rateDate)}.`);
+    });
+  }
+
   function handleExport(format: "json" | "csv") {
     void runAction(async () => {
       if (!navigator.onLine) throw new Error("Для экспорта требуется подключение к FinCore.");
@@ -291,6 +352,7 @@ export default function App() {
       setAuthenticated(false);
       setAccounts([]);
       setTransactions([]);
+      setExchangeRates([]);
       setPasskeys([]);
       setPassword("");
     });
@@ -722,10 +784,61 @@ export default function App() {
             )}
           </section>
           <section className="surface-card settings-card">
+            <div className="section-heading">
+              <div><p className="eyebrow">ОФИЦИАЛЬНЫЕ КУРСЫ</p><h3>Валюты к BYN</h3></div>
+              <button className="secondary-button" onClick={handleSyncRates} disabled={busy || !isOnline}>Обновить НБРБ</button>
+            </div>
+            <p className="muted">Курс показывает количество BYN за одну единицу валюты. Ручная корректировка действует с указанной даты и сохраняется в истории.</p>
+            {rateSyncMessage && <p className="success-note" role="status">{rateSyncMessage}</p>}
+            {exchangeRates.length === 0 ? (
+              <div className="empty-state compact-empty">
+                <strong>Курсы ещё не загружены</strong>
+                <p>Подключитесь к сети и запросите официальный курс НБРБ.</p>
+              </div>
+            ) : (
+              <div className="rate-list">
+                {exchangeRates.map((item) => (
+                  <article className="rate-row" key={item.id}>
+                    <div className="rate-meta">
+                      <strong>{item.base_currency} / BYN</strong>
+                      <span>{dateLabel(item.rate_date.slice(0, 10))} · {item.is_manual_override ? "Ручной курс" : "НБРБ"}</span>
+                      {item.note && <small>{item.note}</small>}
+                    </div>
+                    <strong className="rate-value">{rateLabel(item.rate)} Br</strong>
+                  </article>
+                ))}
+              </div>
+            )}
+            <div className="rate-override">
+              <div className="section-heading">
+                <div><p className="eyebrow">РУЧНАЯ КОРРЕКТИРОВКА</p><h3>Установить курс</h3></div>
+              </div>
+              <form className="form-grid" onSubmit={handleCreateRateOverride}>
+                <label>Валюта
+                  <select value={rateCurrency} onChange={(event) => setRateCurrency(event.target.value)}>
+                    {currencies.filter((item) => item.code !== "BYN").map((item) => (
+                      <option key={item.code} value={item.code}>{item.code} · {item.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>BYN за 1 {rateCurrency}
+                  <input value={rateValue} onChange={(event) => setRateValue(event.target.value)} inputMode="decimal" placeholder="3,750000" required />
+                </label>
+                <label>Дата действия
+                  <input type="date" value={rateDate} onChange={(event) => setRateDate(event.target.value)} required />
+                </label>
+                <label className="wide-field">Причина / примечание
+                  <input value={rateNote} onChange={(event) => setRateNote(event.target.value)} maxLength={500} placeholder="Необязательно" />
+                </label>
+                <button className="primary-button wide-field" type="submit" disabled={busy || !isOnline}>Сохранить ручной курс</button>
+              </form>
+            </div>
+          </section>
+          <section className="surface-card settings-card">
             <p className="eyebrow">ОСНОВНЫЕ ПАРАМЕТРЫ</p>
             <h3>Валюта отчётности</h3>
             <div className="setting-value"><CurrencyAmount amountMinor={0} currency="BYN" minorUnits={2} /><span>Белорусский рубль</span></div>
-            <p className="muted">Все сводные отчёты будут приводиться к BYN. Остатки в других валютах показываются отдельно, пока не подключён исторический курс.</p>
+            <p className="muted">Все сводные отчёты будут приводиться к BYN. Для поддерживаемых валют используются официальные и ручные исторические курсы.</p>
           </section>
           <section className="surface-card settings-card">
             <p className="eyebrow">ВАШИ ДАННЫЕ</p>
