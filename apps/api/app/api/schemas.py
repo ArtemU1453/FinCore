@@ -277,6 +277,7 @@ class BudgetLineRead(BaseModel):
 
 class BudgetRead(BaseModel):
     id: UUID
+    version: int
     name: str
     period_type: str
     start_date: date
