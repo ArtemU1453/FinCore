@@ -19,10 +19,10 @@ from app.api.schemas import (
     AccountRead,
     CategoryCreate,
     CategoryRead,
+    ExchangeCreate,
     ExchangeRateOverrideCreate,
     ExchangeRateRead,
     ExchangeRateSyncResult,
-    ExchangeCreate,
     TransactionCreate,
     TransactionRead,
 )
@@ -780,7 +780,12 @@ def create_exchange(
 
     source_currency = db.get(Currency, source.currency_code)
     target_currency = db.get(Currency, target.currency_code)
-    if source_currency is None or target_currency is None:
+    if (
+        source_currency is None
+        or target_currency is None
+        or not source_currency.is_active
+        or not target_currency.is_active
+    ):
         raise HTTPException(status_code=422, detail="Валюта одного из счетов не найдена.")
 
     fee_allocation: CategoryAllocation | None = None
