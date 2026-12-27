@@ -13,6 +13,15 @@
 
 В production необходимо установить `SESSION_COOKIE_SECURE=true` и обслуживать приложение только через HTTPS. Первичная настройка по умолчанию отключена (`FINCORE_ALLOW_SETUP=false`). Для неё временно включить `FINCORE_ALLOW_SETUP=true` только в закрытой среде, создать владельца и сразу вернуть `false`.
 
+## Passkey / биометрический вход
+
+- `GET /auth/passkeys` — список зарегистрированных ключей.
+- `POST /auth/passkeys/registration/options` и `POST /auth/passkeys/registration/verify` — добавить Passkey после входа по паролю.
+- `POST /auth/passkeys/authentication/options` и `POST /auth/passkeys/authentication/verify` — вход с Passkey.
+- `DELETE /auth/passkeys/{credential_id}` — удалить ключ.
+
+На iPhone совместимый платформенный аутентификатор может использовать Face ID; на других устройствах доступны Touch ID, Windows Hello и совместимые FIDO2-аутентификаторы. Сервер требует user verification, проверяет challenge, RP ID и origin; challenge одноразовый и действует пять минут. Passkey не передаёт биометрические данные приложению: устройство выполняет локальную проверку и подписывает challenge. Для работы нужны HTTPS (кроме localhost) и корректные `WEBAUTHN_RP_ID` / `WEBAUTHN_ORIGIN`.
+
 ## Валюты
 
 - `GET /currencies` — активные валюты и их точность отображения.
@@ -49,5 +58,5 @@
 
 ## Ограничения текущей версии
 
-- Passkey/WebAuthn (Face ID на совместимом устройстве), idempotency keys, редактирование/сторно, обмен валют, возвраты, пагинационные курсоры и синхронизация ещё не реализованы.
+- Idempotency keys, редактирование/сторно, обмен валют, возвраты, пагинационные курсоры и синхронизация ещё не реализованы.
 - API не следует публиковать до настройки HTTPS, `SESSION_COOKIE_SECURE=true` и закрытия первичного setup.

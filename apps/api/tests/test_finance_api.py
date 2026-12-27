@@ -30,6 +30,7 @@ client = TestClient(app)
 
 
 def setup_function() -> None:
+    app.dependency_overrides[get_db] = override_get_db
     os.environ["FINCORE_ALLOW_SETUP"] = "true"
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
