@@ -200,7 +200,21 @@ def test_confirm_creates_one_movement_and_item_level_allocations(tmp_path, monke
     )
     assert len(receipt_transaction["movements"]) == 1
     assert receipt_transaction["movements"][0]["amount_minor"] == -5_000
-\n    repeated = client.post(\n        f"/api/v1/receipts/{receipt_id}/confirm",\n        json={\n            "account_id": account_id,\n            "occurred_at": datetime.now(timezone.utc).isoformat(),\n            "local_date": date.today().isoformat(),\n            "time_zone": "UTC",\n        },\n    )\n    assert repeated.status_code == 200\n    assert repeated.json()["transaction_id"] == confirmed.json()["transaction_id"]\n    assert len(client.get("/api/v1/transactions").json()) == 1\n\n    from app.models.ledger import CategoryAllocation, Transaction
+
+    repeated = client.post(
+        f"/api/v1/receipts/{receipt_id}/confirm",
+        json={
+            "account_id": account_id,
+            "occurred_at": datetime.now(timezone.utc).isoformat(),
+            "local_date": date.today().isoformat(),
+            "time_zone": "UTC",
+        },
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["transaction_id"] == confirmed.json()["transaction_id"]
+    assert len(client.get("/api/v1/transactions").json()) == 1
+
+    from app.models.ledger import CategoryAllocation, Transaction
 
     with TestingSessionLocal() as db:
         transaction = db.get(Transaction, confirmed.json()["transaction_id"])
