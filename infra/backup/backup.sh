@@ -15,6 +15,10 @@ mkdir -p "$BACKUP_DIR"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 final_file="$BACKUP_DIR/fincore_$timestamp.dump"
 temporary_file="$final_file.tmp"
+cleanup() {
+  rm -f "$temporary_file"
+}
+trap cleanup EXIT
 
 pg_dump \
   --host="$POSTGRES_HOST" \
@@ -28,6 +32,7 @@ pg_dump \
 
 pg_restore --list "$temporary_file" >/dev/null
 mv "$temporary_file" "$final_file"
+trap - EXIT
 (
   cd "$BACKUP_DIR"
   sha256sum "$(basename "$final_file")" > "$(basename "$final_file").sha256"
