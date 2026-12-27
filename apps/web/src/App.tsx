@@ -472,14 +472,28 @@ export default function App() {
               </div>
               <form className="form-grid" onSubmit={handleCreateTransaction}>
                 <label className="wide-field">Тип операции
-                  <select value={transactionType} onChange={(event) => setTransactionType(event.target.value as TransactionType)}>
+                  <select
+                      value={transactionType}
+                      onChange={(event) => {
+                        setTransactionType(event.target.value as TransactionType);
+                        setCategoryId("");
+                        setShowCategoryForm(false);
+                      }}
+                    >
                     <option value="expense">Расход</option>
                     <option value="income">Доход</option>
                     <option value="transfer">Перевод между своими счетами</option>
                   </select>
                 </label>
                 <label className="wide-field">Счёт
-                  <select value={accountId} onChange={(event) => setAccountId(event.target.value)} required>
+                  <select
+                    value={accountId}
+                    onChange={(event) => {
+                      setAccountId(event.target.value);
+                      setTargetAccountId("");
+                    }}
+                    required
+                  >
                     <option value="">Выберите счёт</option>
                     {accounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.currency_code}</option>)}
                   </select>
