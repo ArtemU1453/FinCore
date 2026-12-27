@@ -1340,7 +1340,7 @@ def test_receipt_analysis_applies_learned_category_over_ai_suggestion(
 
     first_upload = client.post(
         "/api/v1/receipts/upload",
-        files={"file": ("first.jpg", b"\\xff\\xd8\\xffimage-data", "image/jpeg")},
+        files={"file": ("first.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
     )
     assert first_upload.status_code == 201
     first_receipt_id = first_upload.json()["id"]
@@ -1362,7 +1362,7 @@ def test_receipt_analysis_applies_learned_category_over_ai_suggestion(
 
     second_upload = client.post(
         "/api/v1/receipts/upload",
-        files={"file": ("second.jpg", b"\\xff\\xd8\\xffimage-data", "image/jpeg")},
+        files={"file": ("second.jpg", b"\xff\xd8\xffimage-data", "image/jpeg")},
     )
     assert second_upload.status_code == 201
     monkeypatch.setattr(
