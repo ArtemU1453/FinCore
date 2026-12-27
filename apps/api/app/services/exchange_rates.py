@@ -101,7 +101,12 @@ def fetch_nbrb_rates(supported_codes: set[str]) -> tuple[list[NBRBRate], int]:
 
 def sync_nbrb_rates(db: Session) -> RateSyncSummary:
     supported_codes = set(
-        db.scalars(select(Currency.code).where(Currency.code != "BYN", Currency.is_active.is_(True))).all()
+        db.scalars(
+            select(Currency.code).where(
+                Currency.code != "BYN",
+                Currency.is_active.is_(True),
+            )
+        ).all()
     )
     rates, skipped = fetch_nbrb_rates(supported_codes)
     inserted = 0
