@@ -1421,6 +1421,9 @@ def _receipt_payload(db: Session, receipt: Receipt) -> dict[str, object]:
         "ocr_status": receipt.ocr_status,
         "ocr_provider": receipt.ocr_provider,
         "ocr_error": receipt.ocr_error,
+        "ai_model": receipt.ai_model,
+        "analyzed_at": receipt.analyzed_at,
+        "recognition_data": receipt.recognition_data,
         "transaction_id": receipt.transaction_id,
         "created_at": receipt.created_at,
         "items": [
