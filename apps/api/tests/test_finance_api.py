@@ -1108,6 +1108,12 @@ def test_receipt_review_confirms_itemized_expense_once(
     )
     assert second_item.status_code == 200
 
+    unreviewed = client.post(
+        f"/api/v1/receipts/{receipt_id}/confirm",
+        json={"account_id": account_id},
+    )
+    assert unreviewed.status_code == 422
+
     mismatch = client.patch(
         f"/api/v1/receipts/{receipt_id}",
         json={"total_minor": 14_000},
