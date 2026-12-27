@@ -128,7 +128,8 @@ def test_transfer_moves_money_without_changing_combined_balance() -> None:
 
     assert response.status_code == 201
     assert len(response.json()["movements"]) == 2
-    balances = {item["name"]: item["balance_minor"] for item in client.get("/api/v1/accounts").json()}
+    account_rows = client.get("/api/v1/accounts").json()
+    balances = {item["name"]: item["balance_minor"] for item in account_rows}
     assert balances == {"Накопительный": 35_000, "Текущий": 90_000}
     assert sum(balances.values()) == 125_000
 
