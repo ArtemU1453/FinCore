@@ -101,7 +101,7 @@ def record_sync_changes(session: Session, _flush_context: object, _instances: ob
                 item.version = 1
         elif session.is_modified(item, include_collections=False):
             operation = "upsert"
-            if hasattr(item, "version"):
+            if hasattr(item, "version") and not mapper.attrs.version.history.has_changes():
                 item.version = int(item.version or 0) + 1
         else:
             continue
