@@ -135,6 +135,7 @@ class AccountMovement(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
 
     transaction: Mapped[Transaction] = relationship(back_populates="movements")
     account: Mapped[Account] = relationship(back_populates="movements")
@@ -152,6 +153,7 @@ class Category(Base):
     category_type: Mapped[str] = mapped_column(String(8), nullable=False)
     icon: Mapped[str | None] = mapped_column(String(48))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
 
 
 class CategoryAllocation(Base):
@@ -171,6 +173,7 @@ class CategoryAllocation(Base):
     direction: Mapped[str] = mapped_column(String(8), nullable=False)
     amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency_code: Mapped[str] = mapped_column(ForeignKey("currencies.code"), nullable=False)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
 
     transaction: Mapped[Transaction] = relationship(back_populates="allocations")
 
@@ -193,7 +196,7 @@ class ExchangeRate(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
     )
-
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
 
 
 class Budget(Base):
@@ -246,6 +249,7 @@ class BudgetLimit(Base):
         ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False
     )
     limit_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
 
     budget: Mapped["Budget"] = relationship(back_populates="limits")
 
@@ -360,6 +364,7 @@ class ReceiptItem(Base):
     )
     confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
     category_source: Mapped[str | None] = mapped_column(String(16))
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
 
     receipt: Mapped["Receipt"] = relationship(back_populates="items")
 
@@ -391,3 +396,4 @@ class ReceiptItemCategoryRule(Base):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
     )
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1)
