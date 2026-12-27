@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, type Account, type AuthStatus, type Category, type Currency, type Transaction } from "./api";
+import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type Transaction } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -143,6 +143,11 @@ export default function App() {
       if (!accountId && nextAccounts[0]) setAccountId(nextAccounts[0].id);
       if (!accountCurrency && nextCurrencies[0]) setAccountCurrency(nextCurrencies[0].code);
     } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        setAuthenticated(false);
+        await clearCache();
+        throw reason;
+      }
       const [cachedAccounts, cachedCurrencies, cachedCategories, cachedTransactions] =
         await Promise.all([
           getCache("accounts"),
