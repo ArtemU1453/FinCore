@@ -998,6 +998,8 @@ select { appearance: auto; }
   color: var(--muted, #777f73);
   font-size: 10px;
 }
+.receipt-item-main .receipt-confidence { color: #63865a; }
+.receipt-item-main .receipt-confidence-low { color: #a45d4d; font-weight: 600; }
 .receipt-item-total {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
