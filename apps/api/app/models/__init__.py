@@ -15,10 +15,12 @@ from app.models.ledger import (
     ExchangeRate,
     Transaction,
 )
+from app.models.receipts import Attachment, Receipt, ReceiptItem
 from app.models.sync import IdempotencyRecord
 
 __all__ = [
     "Account",
+    "Attachment",
     "AccountMovement",
     "AuthSession",
     "AuthUser",
@@ -30,6 +32,8 @@ __all__ = [
     "ExchangeRate",
     "IdempotencyRecord",
     "PasskeyCredential",
+    "Receipt",
+    "ReceiptItem",
     "Transaction",
     "WebAuthnChallenge",
 ]
