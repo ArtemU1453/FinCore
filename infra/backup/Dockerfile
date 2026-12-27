@@ -1,13 +1,14 @@
 FROM postgres:17-alpine
 
-RUN apk add --no-cache dcron coreutils
-
 COPY backup.sh /usr/local/bin/fincore-backup
 COPY restore.sh /usr/local/bin/fincore-restore
-COPY crontab /etc/crontabs/root
+COPY scheduler.sh /usr/local/bin/fincore-scheduler
 
-RUN chmod 0755 /usr/local/bin/fincore-backup /usr/local/bin/fincore-restore
+RUN chmod 0755 \
+  /usr/local/bin/fincore-backup \
+  /usr/local/bin/fincore-restore \
+  /usr/local/bin/fincore-scheduler
 
 USER root
 
-CMD ["crond", "-f", "-l", "2"]
+CMD ["/usr/local/bin/fincore-scheduler"]
