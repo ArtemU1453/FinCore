@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
-import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type ExchangeRate, type Transaction } from "./api";
+import { api, ApiError, type Account, type AuthStatus, type Category, type Currency, type ExchangePayload, type ExchangeRate, type Transaction, type TransactionPayload } from "./api";
 import { CurrencyAmount } from "./components/CurrencyAmount";
 import {
   clearCache,
@@ -15,7 +15,7 @@ import {
 import { authenticateWithPasskey, registerPasskey, supportsPasskeys } from "./passkeys";
 
 type View = "overview" | "transactions" | "settings";
-type TransactionType = "income" | "expense" | "transfer";
+type TransactionType = "income" | "expense" | "transfer" | "exchange";
 
 function parseAmount(value: string, minorUnits: number, allowNegative = false): number {
   const normalized = value.trim().replace(/\s/g, "").replace(",", ".");
@@ -75,9 +75,10 @@ function dateLabel(value: string): string {
   }).format(new Date(`${value}T12:00:00`));
 }
 
-function transactionLabel(type: TransactionType): string {
+function transactionLabel(type: TransactionType | "fx_exchange"): string {
   if (type === "income") return "Доход";
   if (type === "expense") return "Расход";
+  if (type === "exchange" || type === "fx_exchange") return "Обмен валют";
   return "Перевод";
 }
 
@@ -125,6 +126,9 @@ export default function App() {
   const [targetAccountId, setTargetAccountId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [amount, setAmount] = useState("");
+  const [targetAmount, setTargetAmount] = useState("");
+  const [feeAmount, setFeeAmount] = useState("");
+  const [feeCategoryId, setFeeCategoryId] = useState("");
   const [description, setDescription] = useState("");
 
   const [showCategoryForm, setShowCategoryForm] = useState(false);
@@ -136,6 +140,8 @@ export default function App() {
   const currencyFor = (code: string) => currencies.find((item) => item.code === code);
   const selectedAccount = accounts.find((item) => item.id === accountId);
   const selectedCurrency = currencyFor(selectedAccount?.currency_code ?? "BYN");
+  const selectedTargetAccount = accounts.find((item) => item.id === targetAccountId);
+  const targetCurrency = currencyFor(selectedTargetAccount?.currency_code ?? "BYN");
   const totalBYN = accounts.reduce(
     (sum, account) => sum + (account.balance_byn_minor ?? 0),
     0,
@@ -204,7 +210,11 @@ export default function App() {
     let hasSynced = false;
     for (const item of pending) {
       try {
-        await api.createTransaction(item.payload, item.idempotencyKey);
+        if (item.payload.transaction_type === "fx_exchange") {
+          await api.createExchange(item.payload, item.idempotencyKey);
+        } else {
+          await api.createTransaction(item.payload, item.idempotencyKey);
+        }
         await removePendingTransaction(item.idempotencyKey);
         hasSynced = true;
       } catch (reason) {
@@ -388,32 +398,65 @@ export default function App() {
       if (!selectedAccount || !selectedCurrency) throw new Error("Выберите счёт.");
       const now = new Date();
       const { localDate, timeZone } = localDateAndZone(now);
-      const payload = {
-        transaction_type: transactionType,
-        account_id: accountId,
-        amount_minor: parseAmount(amount, selectedCurrency.minor_units),
-        currency_code: selectedAccount.currency_code,
-        occurred_at: now.toISOString(),
-        local_date: localDate,
-        time_zone: timeZone,
-        description: description.trim() || undefined,
-      };
       const idempotencyKey = crypto.randomUUID();
-      const transactionPayload = transactionType === "transfer"
-        ? { ...payload, target_account_id: targetAccountId }
-        : { ...payload, category_id: categoryId };
+      let payload: TransactionPayload | ExchangePayload;
 
-      if (transactionType === "transfer" && !targetAccountId) {
-        throw new Error("Выберите счёт-получатель.");
-      }
-      if (transactionType !== "transfer" && !categoryId) {
-        throw new Error("Выберите категорию.");
+      if (transactionType === "exchange") {
+        if (!selectedTargetAccount || !targetCurrency) {
+          throw new Error("Выберите счёт зачисления.");
+        }
+        if (selectedTargetAccount.currency_code === selectedAccount.currency_code) {
+          throw new Error("Для обмена выберите счёт в другой валюте.");
+        }
+        const sourceAmountMinor = parseAmount(amount, selectedCurrency.minor_units);
+        const targetAmountMinor = parseAmount(targetAmount, targetCurrency.minor_units);
+        const feeAmountMinor = feeAmount.trim()
+          ? parseAmount(feeAmount, selectedCurrency.minor_units)
+          : 0;
+        if (feeAmountMinor > 0 && !feeCategoryId) {
+          throw new Error("Для комиссии выберите категорию расходов.");
+        }
+        payload = {
+          transaction_type: "fx_exchange",
+          source_account_id: selectedAccount.id,
+          target_account_id: selectedTargetAccount.id,
+          source_amount_minor: sourceAmountMinor,
+          target_amount_minor: targetAmountMinor,
+          fee_amount_minor: feeAmountMinor,
+          fee_category_id: feeAmountMinor > 0 ? feeCategoryId : undefined,
+          occurred_at: now.toISOString(),
+          local_date: localDate,
+          time_zone: timeZone,
+          description: description.trim() || undefined,
+        };
+      } else {
+        const standardPayload = {
+          transaction_type: transactionType,
+          account_id: accountId,
+          amount_minor: parseAmount(amount, selectedCurrency.minor_units),
+          currency_code: selectedAccount.currency_code,
+          occurred_at: now.toISOString(),
+          local_date: localDate,
+          time_zone: timeZone,
+          description: description.trim() || undefined,
+        };
+        if (transactionType === "transfer") {
+          if (!targetAccountId) throw new Error("Выберите счёт-получатель.");
+          payload = { ...standardPayload, target_account_id: targetAccountId };
+        } else {
+          if (!categoryId) throw new Error("Выберите категорию.");
+          payload = { ...standardPayload, category_id: categoryId };
+        }
       }
 
       let queuedLocally = !navigator.onLine;
       if (!queuedLocally) {
         try {
-          await api.createTransaction(transactionPayload, idempotencyKey);
+          if (payload.transaction_type === "fx_exchange") {
+            await api.createExchange(payload, idempotencyKey);
+          } else {
+            await api.createTransaction(payload, idempotencyKey);
+          }
         } catch (reason) {
           if (reason instanceof ApiError && reason.status < 500) throw reason;
           queuedLocally = true;
@@ -422,19 +465,21 @@ export default function App() {
       if (queuedLocally) {
         await enqueueTransaction({
           idempotencyKey,
-          payload: transactionPayload,
+          payload,
           createdAt: Date.now(),
           attempts: 0,
         });
         setPendingTransactions(await listPendingTransactions());
       }
       setAmount("");
+      setTargetAmount("");
+      setFeeAmount("");
+      setFeeCategoryId("");
       setDescription("");
       setShowTransactionForm(false);
       await loadDashboard();
     });
   }
-
 
   function handleAddPasskey() {
     void runAction(async () => {
