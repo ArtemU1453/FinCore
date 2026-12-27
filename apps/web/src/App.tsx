@@ -651,9 +651,20 @@ export default function App() {
                       <strong>{account.name}</strong>
                       <span>{account.currency_code} · {accountTypeLabel(account.account_type)}</span>
                     </div>
-                    <strong className="account-balance">
-                      <CurrencyAmount amountMinor={account.balance_minor} currency={account.currency_code} minorUnits={currencyFor(account.currency_code)?.minor_units ?? 2} />
-                    </strong>
+                    <div className="account-balance-wrap">
+                      <strong className="account-balance">
+                        <CurrencyAmount amountMinor={account.balance_minor} currency={account.currency_code} minorUnits={currencyFor(account.currency_code)?.minor_units ?? 2} />
+                      </strong>
+                      {account.currency_code !== "BYN" && account.balance_byn_minor !== null && (
+                        <span className="account-equivalent">
+                          ≈ <CurrencyAmount amountMinor={account.balance_byn_minor} currency="BYN" minorUnits={2} />
+                          {account.balance_byn_rate_date && <small> · курс {dateLabel(account.balance_byn_rate_date)}</small>}
+                        </span>
+                      )}
+                      {account.currency_code !== "BYN" && account.balance_byn_minor === null && (
+                        <span className="account-equivalent account-rate-missing">Нет курса для пересчёта</span>
+                      )}
+                    </div>
                   </article>
                 ))}
               </div>
