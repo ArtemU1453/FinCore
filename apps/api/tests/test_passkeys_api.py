@@ -1,3 +1,7 @@
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -6,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.deps import get_db
 from app.db.base import Base
 from app.main import app
-from app.models.auth import AuthUser
+from app.models.auth import AuthSession, AuthUser
 
 engine = create_engine(
     "sqlite://",
@@ -51,12 +55,6 @@ def test_registration_options_require_password_session() -> None:
 
 def test_registration_options_return_platform_authenticator_challenge() -> None:
     # A password session is created directly for this API contract test.
-    import hashlib
-    import secrets
-    from datetime import datetime, timedelta, timezone
-
-    from app.models.auth import AuthSession
-
     token = secrets.token_urlsafe(32)
     with TestingSessionLocal() as db:
         db.add(
