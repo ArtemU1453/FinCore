@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-labelledby="title">
-  <title id="title">Графический знак белорусского рубля</title>
-  <path d="M22 14H82M22 14V86H64C81 86 83 58 64 58H22M22 38H82"
+  <title id="title">Официальный графический знак белорусского рубля</title>
+  <path d="M30 14H82M30 14V86H64C80 86 82 58 64 58H30M30 38H8"
         fill="none" stroke="currentColor" stroke-width="9"
         stroke-linecap="square" stroke-linejoin="round"/>
 </svg>
