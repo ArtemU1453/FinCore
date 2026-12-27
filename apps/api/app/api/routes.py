@@ -1571,7 +1571,13 @@ def analyze_uploaded_receipt(
     if receipt.status in {"confirmed", "rejected"}:
         raise HTTPException(status_code=409, detail="Закрытый чек нельзя распознавать повторно.")
     if receipt.ocr_status == "pending":
-        raise HTTPException(status_code=409, detail="Распознавание этого чека уже выполняется.")
+        started_at = receipt.analysis_started_at
+        if started_at is not None and started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if started_at is not None and (
+            datetime.now(timezone.utc) - started_at
+        ).total_seconds() < 600:
+            raise HTTPException(status_code=409, detail="Распознавание этого чека уже выполняется.")
     if receipt.ocr_status == "completed" and not force:
         return _receipt_payload(db, receipt)
 
@@ -1584,6 +1590,7 @@ def analyze_uploaded_receipt(
         raise HTTPException(status_code=503, detail="Оригинал чека недоступен.") from exc
 
     receipt.ocr_status = "pending"
+    receipt.analysis_started_at = datetime.now(timezone.utc)
     receipt.ocr_provider = "openai"
     receipt.ocr_error = None
     db.commit()
@@ -1756,6 +1763,7 @@ def analyze_uploaded_receipt(
 
         receipt.ai_model = result.model
         receipt.analyzed_at = datetime.now(timezone.utc)
+        receipt.analysis_started_at = None
         receipt.recognition_data = {
             "warnings": warnings[:30],
             "totals_match": totals_match,
@@ -1774,6 +1782,7 @@ def analyze_uploaded_receipt(
         db.rollback()
         failed_receipt = _load_receipt(db, receipt_id)
         failed_receipt.ocr_status = "unavailable"
+        failed_receipt.analysis_started_at = None
         failed_receipt.ocr_error = str(exc)
         db.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -1781,6 +1790,7 @@ def analyze_uploaded_receipt(
         db.rollback()
         failed_receipt = _load_receipt(db, receipt_id)
         failed_receipt.ocr_status = "failed"
+        failed_receipt.analysis_started_at = None
         failed_receipt.ocr_error = str(exc)
         db.commit()
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -1789,6 +1799,7 @@ def analyze_uploaded_receipt(
         failed_receipt = _load_receipt(db, receipt_id)
         if failed_receipt is not None:
             failed_receipt.ocr_status = "failed"
+            failed_receipt.analysis_started_at = None
             failed_receipt.ocr_error = "Не удалось обработать результат распознавания."
             db.commit()
         raise
