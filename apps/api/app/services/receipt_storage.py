@@ -34,6 +34,8 @@ def detect_receipt_content_type(data: bytes) -> str | None:
 def normalize_original_filename(filename: str | None) -> str:
     candidate = (filename or "receipt").replace("\\", "/").split("/")[-1]
     candidate = re.sub(r"[\x00-\x1f\x7f]", "", candidate).strip()
+    if candidate in {".", ".."}:
+        candidate = "receipt"
     return candidate[:255] or "receipt"
 
 
